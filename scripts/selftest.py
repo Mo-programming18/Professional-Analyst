@@ -1,0 +1,101 @@
+"""Runs the whole pipeline on generated data whose right answers are known.  python selftest.py"""
+import json, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+PA, FAILED = Path(__file__).with_name("pa.py"), []
+
+
+def pa(*a, code=0):
+    r = subprocess.run([sys.executable, str(PA), *map(str, a)], capture_output=True, text=True, encoding="utf-8")
+    if r.returncode != code:
+        FAILED.append(f"pa.py {a[0]} exited {r.returncode}, expected {code}: {(r.stdout + r.stderr)[-600:]}")
+    return r.stdout + r.stderr
+
+
+def ok(name, cond, got=""):
+    print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else f"  got: {got}"))
+    if not cond:
+        FAILED.append(name)
+
+
+def result(run, ds, agent):
+    return json.loads((run / ds / "results" / f"{agent}.json").read_text(encoding="utf-8"))
+
+
+def make(d):
+    r = np.random.default_rng(5)
+    days = pd.date_range("2023-01-01", "2025-12-10")
+    n = 6000
+    s = pd.DataFrame({"order_date": np.sort(r.choice(days, n)), "region": r.choice(["North", "South", "East"], n)})
+    s = s[~((s.region == "North") & (s.order_date >= "2025-01-01") & (r.random(n) < .7))].reset_index(drop=True)
+    n = len(s)
+    s.insert(0, "order_id", [f"X{i}" for i in range(n)])
+    s["quantity"], s["unit_price"] = r.integers(1, 6, n), r.uniform(5, 50, n).round(2)
+    s["revenue"] = (s.quantity * s.unit_price).round(2)
+    truth = {"rows": n, "revenue": s.revenue.sum()}
+    m = s.assign(order_date=s.order_date.dt.strftime("%d/%m/%Y"), revenue=s.revenue.map("${:,.2f}".format))
+    m.loc[:30, "region"] = m.loc[:30, "region"].str.upper()
+    pd.concat([m, m.head(25)]).to_csv(d / "sales.csv", index=False)
+    s.assign(revenue=s.revenue * 1.3).to_excel(d / "branch.xlsx", index=False)
+    g = r.choice(["control", "new"], 3000)
+    pd.DataFrame({"variant": g, "spend": r.normal(20, 6, 3000) + 1.5 * (g == "new")}).round(2).to_csv(d / "test.csv", index=False)
+    k = 1200
+    pd.DataFrame({"date": pd.date_range("2024-01-01", periods=k, freq="12h"), "team": r.choice(list("ABC"), k),
+                  "load": r.normal(50, 9, k), "sales": r.normal(100, 15, k)}).to_csv(d / "noise.csv", index=False)
+    (d / "ragged.csv").write_text("a,b\n1,2\n3,4,5,6\n7,8\n")
+    return truth
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        truth, run = make(tmp), tmp / "run"
+        pa("profile", tmp, "--out", run)
+        pa("plan", run, "--goals", "diagnostic,predictive,prescriptive", "--set", "sales.horizon=3")
+        ok("Unapproved plans do not run", "not approved" in pa("run", run, code=1))
+        pa("run", run, "--approved")
+        d = result(run, "sales", "descriptive")["data"]["totals"]["revenue"]
+        ok("Cleaning recovers the true total", abs(d["value"] - truth["revenue"]) < .01 and d["rows"] == truth["rows"], d)
+        e = [f["evidence"] for f in result(run, "sales", "diagnostic")["findings"]]
+        ok("The planted cause is found", any(x.get("lead") == "North" and x["net_change"] < 0 for x in e), e[:2])
+        ok("Its start date is found", any(x.get("start") == "2025-01" for x in e), [x.get("start") for x in e])
+        ok("Formula parts are not called drivers", {"quantity", "unit_price"} <= set(result(run, "sales", "diagnostic")["data"].get("mechanical", {})))
+        x = result(run, "test", "experiment")["findings"][0]["evidence"]
+        ok("The experiment effect is found", x["clear"] and x["low"] < 1.5 < x["high"], x)
+        ok("Noise gets no cause", not any("dimension" in f["evidence"] or "factor" in f["evidence"] for f in result(run, "noise", "diagnostic")["findings"]))
+        a = result(run, "ragged", "descriptive")["data"]["totals"]["a"]
+        ok("Ragged lines never shift columns", a["value"] == 8, a)
+        for ds in ("sales", "branch", "test", "noise", "ragged"):
+            q = result(run, ds, "quality")["data"]
+            ok(f"Quality checks pass for {ds}", q["failed"] == 0, [c for c in q["checks"] if c["status"] == "fail"])
+        good = {"headline": "Revenue fell because of North.", "summary": f"Revenue is {truth['revenue']:,.0f}.",
+                "insights": [{"title": "Total", "text": f"Revenue is {truth['revenue']:,.0f}.", "finding_ids": ["descriptive.1"]}]}
+        bad = {**good, "insights": [{"title": "Total", "text": "Revenue is 987,654,321 since March 1999.", "finding_ids": ["descriptive.1", "made.up"]}]}
+        (run / "branch" / "insights.json").write_text(json.dumps(good))
+        (run / "sales" / "insights.json").write_text(json.dumps(bad))
+        out = pa("check", run, code=2)
+        ok("Invented numbers and citations are caught", "'987,654,321'" in out and "made.up" in out and "March 1999" in out, out)
+        drop = next(x for x in e if "relative" in x)
+        flip = {**good, "insights": [{"title": "Change", "text": f"Revenue grew {abs(100 * drop['relative']):.1f}%.", "finding_ids": ["diagnostic.1"]}]}
+        (run / "sales" / "insights.json").write_text(json.dumps(flip))
+        out = pa("check", run, code=2)
+        ok("A fall written as a rise is caught", drop["relative"] < 0 and "opposite direction" in out, out)
+        (run / "sales" / "insights.json").write_text(json.dumps(good))
+        out = pa("check", run, code=2)
+        ok("True numbers are accepted", "sales: all citations" in out, out)
+        with ThreadPoolExecutor(2) as ex:
+            c, r = ex.submit(pa, "compare", run, "--datasets", "sales,branch"), ex.submit(pa, "report", run, "--draft")
+            ok("Comparison finds the higher branch", "revenue is higher in branch" in c.result(), c.result()[:300])
+            r.result()
+            ok("Comparison shows growth", " vs 2024-12 to 2025-11: " in c.result(), c.result()[:400])
+        ok("Reports are written", (run / "reports" / "sales.html").stat().st_size > 10_000 and (run / "reports" / "index.html").exists())
+    print("\n" + ("All tests passed" if not FAILED else f"{len(FAILED)} problem(s):\n- " + "\n- ".join(FAILED)))
+    sys.exit(bool(FAILED))
+
+
+if __name__ == "__main__":
+    main()
