@@ -3,7 +3,7 @@ import json, re, sys, time
 from pathlib import Path
 
 import dashboard
-from pacore import read_json
+from pacore import read_json, write_json
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 NUM = re.compile(r"(?<![\w.])[-+\u2212]?[$€£]?\d[\d,]*(?:\.\d+)?\s?(%|[KMB]\b|k\b|(?:thousand|million|billion)\b)?")
@@ -227,8 +227,9 @@ def cmd_report(a):
     tpl = (ASSETS / "report.html").read_text(encoding="utf-8")
     links = [{"name": n, "file": f"{n}.html"} for n in names]
     index = []
-    cubes = {} if a.no_dashboard else dashboard.cubes(run, plan, names)
-    (out / "dashboard.html").unlink(missing_ok=True)     # never leave one that shows older figures
+    cubes = {} if a.no_dashboard else dashboard.cubes(run, plan, names, not a.no_points)
+    for f in ["dashboard.html", "dashboard.pdf", "analysis.xlsx", *[f"{n}.pdf" for n in names]]:
+        (out / f).unlink(missing_ok=True)     # never leave a file that shows older figures
     for ds in names:
         ins, e, w = got[ds]
         ins = None if e else ins
@@ -236,14 +237,14 @@ def cmd_report(a):
         if not R:
             print(f"{ds}: skipped, it has no results")
             continue
-        order = ["descriptive", "timeseries", "explorer", "segmentation", "customer", "text", "diagnostic", "experiment", "forecaster", "modeler", "prescriptive"]
+        order = ["descriptive", "timeseries", "explorer", "inference", "segmentation", "customer", "text", "diagnostic", "experiment", "forecaster", "modeler", "prescriptive"]
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
         v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
         page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
                 "plan": plan["datasets"].get(ds, {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes),
                 "kpis": R.get("descriptive", {}).get("data", {}).get("kpis", []),
                 "results": [{"agent": x, "stage": R[x].get("stage", x if x == "comparison" else "descriptive"), **{k: R[x][k] for k in ("findings", "tables", "charts", "caveats")}} for x in agents],
-                "cleaning": R.get("cleaner"), "checks": R.get("quality", {}).get("data", {}).get("checks", [])}
+                "shared": R.get("comparison", {}).get("data", {}).get("shared"), "cleaning": R.get("cleaner"), "checks": R.get("quality", {}).get("data", {}).get("checks", [])}
         blob = json.dumps(page, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\u0021--")
         title = page["title"].replace("&", "&amp;").replace("<", "&lt;")
         (out / f"{ds}.html").write_text(tpl.replace("__TITLE__", title).replace("__DATA__", blob), encoding="utf-8")
@@ -259,6 +260,8 @@ def cmd_report(a):
         print(out / "index.html")
     if cubes:
         print(f"Dashboard: {dashboard.build(out, (ASSETS / 'dashboard.html').read_text(encoding='utf-8'), tpl, index, cubes, plan['question'], time.strftime('%Y-%m-%d'))}")
+
+    write_json(run / "report.json", {"pages": index, "cubes": cubes})      # what 'export' turns into PDF and Excel
 
 
 def markdown(p):

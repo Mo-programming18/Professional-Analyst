@@ -14,21 +14,23 @@ button{cursor:pointer}select{max-width:210px}:focus-visible{outline:2px solid va
 .filters label{display:grid;gap:3px;font-size:.8rem;color:var(--ink2)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0}
 .tiles .card{margin:0;padding:14px 16px}.tiles b{display:block;font-size:1.6rem;font-weight:600;line-height:1.25}
-.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:14px}.two .card{margin:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:14px}.two .card{margin:0;min-width:0}.two+.two{margin-top:14px}
 .head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
 th button{border:0;background:none;padding:2px 0;min-height:0;color:inherit;font-weight:500;font-size:.88rem;text-align:start}
 td:not(:first-child),th:not(:first-child){text-align:end;padding-right:6px;padding-left:14px}
 .tall{max-height:440px;overflow:auto}
 @media(max-width:700px){.filters{position:static}.filters label,.filters select{flex:1 1 130px;max-width:none;width:100%}}
-@media print{.filters,.tabs,button{display:none}}
+.side{display:flex;flex-wrap:wrap;gap:8px 12px;margin:6px 0}.side label{display:flex;gap:6px;align-items:center;font-size:.85rem;color:var(--ink2)}
+@media print{.filters,.tabs,button,.side{display:none}th button{display:inline}.set+.set{break-before:page}.two{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body><main id="app"></main><div id="tip" role="status"></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
+if(location.hash==='#print')addEventListener('error',()=>document.body.replaceChildren());  // a broken page prints blank, which the export rejects
 const D=JSON.parse(document.getElementById('data').textContent),app=document.getElementById('app'),tip=document.getElementById('tip');
 /*JS*/
-const ROWS={name:'Rows',agg:'sum',rate:false,unit:''},state=D.sets.map(s=>({m:s.main?0:-1,from:0,to:s.time?s.time.periods.length-1:0,f:s.dims.map(()=>-1),group:s.dims.length?'0':'p',sort:1,desc:true}));
+const ROWS={name:'Rows',agg:'sum',rate:false,unit:''},state=D.sets.map(s=>({m:s.main?0:-1,from:0,to:s.time?s.time.periods.length-1:0,f:s.dims.map(()=>-1),group:s.dims.length?'0':'p',sort:1,desc:true,x:-1,b:0,h:[0,1]}));
 let cur=0;
 const p1=v=>new Intl.NumberFormat('en',{maximumFractionDigits:1}).format(v);
 const ms=S=>[...S.measures,ROWS],label=m=>m===ROWS?'Rows':`${m.name} (${m.rate?'share':m.agg==='sum'?'total':'average'})`;
@@ -36,7 +38,7 @@ const ranged=(S,q)=>S.time&&(q.from>0||q.to<S.time.periods.length-1);
 // Adds up the groups that pass the filters. Averages divide the summed values by the summed counts.
 function sums(S,q,by,skip,from=q.from,to=q.to,all){const c=S.cells,k=S.measures.length,o=new Map(),r=all?false:from!==q.from||to!==q.to||ranged(S,q);
  for(let i=0;i<c.n.length;i++){if(!all){if(r&&(c.p[i]<from||c.p[i]>to))continue;let bad=false;for(let d=0;d<q.f.length;d++)if(d!==skip&&q.f[d]>=0&&c.d[d][i]!==q.f[d]){bad=true;break}if(bad)continue}
-  const g=by==null?0:by==='p'?c.p[i]:c.d[by][i];let a=o.get(g);if(!a)o.set(g,a={n:0,s:Array(k).fill(0),c:Array(k).fill(0)});
+  const g=by==null?0:typeof by==='function'?by(i):by==='p'?c.p[i]:c.d[by][i];let a=o.get(g);if(!a)o.set(g,a={n:0,s:Array(k).fill(0),c:Array(k).fill(0)});
   a.n+=c.n[i];for(let j=0;j<k;j++){a.s[j]+=c.s[j][i];a.c[j]+=c.c[j][i]}}
  return o}
 function val(S,a,j){if(!a)return null;if(j<0||j>=S.measures.length)return a.n;const m=S.measures[j];return a.c[j]?m.agg==='sum'?a.s[j]:a.s[j]/a.c[j]*(m.rate?100:1):null}
@@ -50,10 +52,59 @@ function kpi(S,q,j){const m=j<0?ROWS:S.measures[j],v=val(S,sums(S,q).get(0),j);l
   if(m.agg==='sum'&&t>0&&v>=0&&v<=t)sub=`${p1(100*v/t)}% of all`;else if(t!=null)sub=`${short(t,m.unit)} overall`}
  return el('div',{class:'card',title:full(v,m.unit)},T('span',label(m),'sub'),el('b',{},short(v,m.unit)),el('span',{class:'sub'},sub||'\u00a0'))}
 const pick=(text,opts,value,on)=>{const s=el('select',{},opts.map(([v,t])=>el('option',{value:v},t)));s.value=value;s.addEventListener('change',()=>{on(s.value);body()});return{node:el('label',{},text,s),s}};
+// Single values behind the distribution charts, for the rows that pass the filters.
+function pts(S,q){const P=S.points,o=[];if(!P)return o;const r=ranged(S,q);
+ for(let i=0;i<(P.v.find(Boolean)||[]).length;i++)if(!(r&&(P.p[i]<q.from||P.p[i]>q.to))&&q.f.every((v,d)=>v<0||P.d[d][i]===v))o.push(i);return o}
+const quant=(a,p)=>{const k=(a.length-1)*p,f=Math.floor(k);return a[f]+(a[Math.min(f+1,a.length-1)]-a[f])*(k-f)};
+function boxOf(v){v.sort((a,b)=>a-b);const a=quant(v,.25),m=quant(v,.5),b=quant(v,.75),w=1.5*(b-a),c=v.filter(x=>x>=a-w&&x<=b+w);return[c[0],a,m,b,c[c.length-1],v.length,v.length-c.length]}
+const based=(S,n)=>S.points.of>S.points.v.find(Boolean).length?`Based on ${full(n)} randomly chosen rows, rounded. `:`Based on ${full(n)} rows, rounded values. `;
+function histOf(S,v,m){v.sort((a,b)=>a-b);const a=quant(v,.25),b=quant(v,.75),w=3*(b-a),lo=w?Math.max(v[0],a-w):v[0],hi=w?Math.min(v[v.length-1],b+w):v[v.length-1],e=ticks(lo,hi,16),n=Array(e.length-1).fill(0);let out=0;
+ for(const x of v){let i=e.findIndex((_,k)=>k<n.length&&x>=e[k]&&(x<e[k+1]||(k===n.length-1&&x===e[k+1])));if(i<0)out++;else n[i]++}
+ return{type:'hist',title:`How ${m.name} is spread`,subtitle:based(S,v.length)+(out?`${full(out)} unusual value(s) lie outside this chart.`:''),edges:e,counts:n,xlabel:m.name,unit:m.unit}}
+const withPick=(c,...p)=>{c.querySelector('h3').after(el('div',{class:'side'},p.map(x=>x.node)));return c};
+const few=t=>el('div',{class:'card'},el('h3',{},t),el('p',{class:'note'},'Fewer than 5 rows match the filters, so this chart is not drawn.'));
+function explore(S,q,j){const out=[],m=S.measures[j],own=S.points&&m&&!m.rate,at=own?pts(S,q):[],V=k=>S.points.v[k];
+ if(own){const v=at.map(i=>V(j)[i]).filter(x=>x!=null);if(v.length<5)out.push(few(`How ${m.name} is spread`));else{out.push(chart(histOf(S,v,m)));
+  if(S.dims.length){if(!S.dims[q.b])q.b=0;const d=S.dims[q.b],g=d.values.map(()=>[]);for(const i of at){const x=V(j)[i];if(x!=null)g[S.points.d[q.b][i]].push(x)}
+   let k=d.values.map((n,i)=>[n,g[i]]).filter(x=>x[1].length>=5).map(([n,v])=>[n,boxOf(v)]);if(!d.ordered)k.sort((a,b)=>b[1][2]-a[1][2]);const all=k.length;k=k.slice(0,12);
+   if(k.length)out.push(withPick(chart({type:'box',title:`${m.name} by ${d.name}`,subtitle:based(S,k.reduce((a,x)=>a+x[1][5],0))+'Box: middle half. Line: median.'+(all>12?` Top 12 of ${all}.`:''),labels:k.map(x=>x[0]),boxes:k.map(x=>x[1]),unit:m.unit}),pick('Group by',S.dims.map((d,i)=>[i,d.name]),q.b,v=>q.b=+v)))}}
+  const o=S.measures.map((x,i)=>[i,x.name]).filter(([i])=>i!==j&&V(i));
+  if(o.length&&v.length>=5){if(!o.some(x=>x[0]===q.x))q.x=o[0][0];const a=at.filter(i=>V(j)[i]!=null&&V(q.x)[i]!=null),s=a.slice(0,600);
+   if(s.length>=5)out.push(withPick(chart({type:'scatter',title:`${m.name} against ${S.measures[q.x].name}`,subtitle:`${full(s.length)} of ${full(sums(S,q).get(0).n)} matching rows drawn, rounded values.`,x:s.map(i=>V(q.x)[i]),y:s.map(i=>V(j)[i]),xlabel:S.measures[q.x].name,ylabel:m.name,unit:m.unit,xunit:S.measures[q.x].unit}),pick('Compare with',o,q.x,v=>q.x=+v)))}}
+ if(S.dims.length>1){let[a,b]=q.h;const M=m||ROWS,A=S.dims[a],B=S.dims[b],n=B.values.length,o=sums(S,q,i=>S.cells.d[a][i]*n+S.cells.d[b][i]),R=[...A.values.keys()].filter(i=>B.values.some((_,k)=>o.has(i*n+k))).slice(0,15),K=[...B.values.keys()].filter(k=>R.some(i=>o.has(i*n+k))).slice(0,12);
+  const D2=S.dims.map((d,i)=>[i,d.name]);
+  if(R.length&&K.length)out.push(withPick(chart({type:'matrix',title:`${label(M)} by ${A.name} and ${B.name}`,subtitle:'Stronger color means higher.'+(A.values.length>15||B.values.length>12?' Only the first groups are shown.':''),rows:R.map(i=>A.values[i]),cols:K.map(k=>B.values[k]),matrix:R.map(i=>K.map(k=>val(S,o.get(i*n+k),j))),unit:M.unit}),
+   pick('Rows',D2,a,v=>{if(+v===q.h[1])q.h[1]=q.h[0];q.h[0]=+v}),pick('Columns',D2,b,v=>{if(+v===q.h[0])q.h[0]=q.h[1];q.h[1]=+v})))}
+ return out}
+function save(name,rows){const c=v=>{v=v==null?'':typeof v==='string'&&/^[=+\-@\t\r]/.test(v)?"'"+v:String(v);return /[",\n\r]/.test(v)?'"'+v.replaceAll('"','""')+'"':v},u=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(c).join(',')).join('\r\n')],{type:'text/csv'})),a=el('a',{href:u,download:name});a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}
+const press=(t,f)=>{const b=el('button',{type:'button'},t);b.addEventListener('click',f);return b};
+const names=()=>[...D.sets.map(s=>s.title),...(D.cmp?['Comparison']:[])];
+const heading=(title,sub,href)=>{document.title=title;app.replaceChildren(el('div',{class:'head'},T('h1',title),el('div',{class:'head'},el('a',{href},'Full report'),press('Print or save as PDF',()=>print()))),T('p',sub.filter(Boolean).join(' · '),'sub'));
+ if(names().length>1)app.append(el('div',{class:'tabs',role:'group','aria-label':'Dataset'},names().map((x,i)=>{const b=T('button',x);b.setAttribute('aria-pressed',i===cur);b.addEventListener('click',()=>{cur=i;page();app.querySelectorAll('.tabs button')[i].focus()});return b})))};
+const cq={m:0,f:[]};
+const vals=k=>[...new Set(D.cmp.sets.flatMap((n,i)=>D.sets[n].dims[D.cmp.dims[k].at[i]].values))].filter(v=>!/^Other \(\d+\)$/.test(v));
+// Datasets side by side: the same measure, with the same filter values applied to each of them.
+function versus(){const X=D.cmp,SS=X.sets.map(i=>D.sets[i]);heading('Comparison dashboard',[D.date,SS.map(s=>s.title).join(' vs '),D.question],'comparison.html');cq.f=X.dims.map((_,i)=>cq.f[i]??'');
+ if(X.caveats.length)app.append(el('div',{class:'note'},list(X.caveats)));
+ const M=[...X.measures.map((m,i)=>[i,label({...SS[0].measures[m.at[0]],name:m.name})]),[-1,'Rows']];if(!X.measures[cq.m])cq.m=M[0][0];
+ const c=[pick('Measure',M,cq.m,v=>cq.m=+v),...X.dims.map((d,k)=>pick(d.name,[['','All'],...vals(k).map(v=>[v,v])],cq.f[k],v=>cq.f[k]=v))];
+ app.append(el('div',{class:'filters'},c.map(x=>x.node),press('Clear filters',()=>{cq.f.fill('');versus()})),zone=el('div',{}));body();
+ if(X.findings.length)app.append(el('div',{class:'card'},el('h3',{},'What the comparison found'),list(X.findings),el('p',{class:'sub'},'From the full analysis. This box does not change with the filters.')))}
+function versusBody(){const X=D.cmp,SS=X.sets.map(i=>D.sets[i]),mm=X.measures[cq.m],js=SS.map((_,i)=>mm?mm.at[i]:-1),m=mm?SS[0].measures[js[0]]:ROWS,N=SS.map(s=>s.title),kids=[];live.length=0;
+ const Q=SS.map((s,i)=>{const f=s.dims.map(()=>-1);X.dims.forEach((d,k)=>{if(cq.f[k]!==''){const v=s.dims[d.at[i]].values.indexOf(cq.f[k]);f[d.at[i]]=v<0?9999:v}});return{f,from:0,to:s.time?s.time.periods.length-1:0}});
+ const lost=X.dims.flatMap((d,k)=>cq.f[k]===''?[]:SS.filter((s,i)=>!s.dims[d.at[i]].values.includes(cq.f[k])).map(s=>`${s.title} has no separate figures for ${cq.f[k]}.`));if(lost.length)kids.push(el('div',{class:'note'},list(lost)));
+ kids.push(el('div',{class:'tiles'},SS.map((s,i)=>{const a=sums(s,Q[i]).get(0),v=val(s,a,js[i]);return el('div',{class:'card'},T('span',N[i],'sub'),el('b',{},short(v,m.unit)),el('span',{class:'sub'},`${label(m===ROWS?ROWS:{...m,name:mm.name})}, ${full(a?a.n:0)} rows`))})));
+ const words=new Set(SS.map(s=>s.time&&s.time.word));
+ if(words.size===1&&SS[0].time){const t=SS.map((s,i)=>trend(s,Q[i],js[i])),x=[...new Set(t.flatMap(a=>a.x))].sort(),S=t.map((a,i)=>({name:N[i],values:x.map(p=>{const k=a.x.indexOf(p);return k<0?null:a.v[k]})})),ti=`${label(m===ROWS?ROWS:{...m,name:mm.name})} by ${SS[0].time.word}`;
+  if(x.length)kids.push(...(S.length<=3?[chart({type:'line',title:ti,subtitle:'Incomplete periods are not drawn.',x,unit:m.unit,series:S})]:[el('div',{class:'two'},S.map(s=>chart({type:'line',title:s.name,subtitle:ti+'. Each chart has its own scale.',x,unit:m.unit,series:[s]})))]))}
+ else if(words.size>1)kids.push(el('p',{class:'note'},'The datasets are not dated in the same steps, so there is no shared line chart.'));
+ const g=[];
+ if(mm&&!m.rate&&SS.every(s=>s.points)){const b=SS.map((s,i)=>[N[i],pts(s,Q[i]).map(k=>s.points.v[js[i]][k]).filter(v=>v!=null)]).filter(x=>x[1].length>=5);if(b.length>1)g.push(chart({type:'box',title:`How ${mm.name} is spread`,subtitle:'Box: middle half of the rows. Line: median. Rounded values.',labels:b.map(x=>x[0]),boxes:b.map(x=>boxOf(x[1])),unit:m.unit}))}
+ X.dims.forEach((d,k)=>{const o=SS.map((s,i)=>sums(s,Q[i],d.at[i])),R=vals(k).map(v=>[v,SS.map((s,i)=>{const n=s.dims[d.at[i]].values.indexOf(v);return n<0?null:val(s,o[i].get(n),js[i])})]).filter(r=>r[1].some(v=>v!=null)).slice(0,15);
+  if(R.length)g.push(chart({type:'matrix',title:`${label(m===ROWS?ROWS:{...m,name:mm.name})} by ${d.name}`,subtitle:'Stronger color means higher.',rows:R.map(r=>r[0]),cols:N,matrix:R.map(r=>r[1]),unit:m.unit}))});
+ if(g.length)kids.push(el('div',{class:'two'},g));zone.replaceChildren(...kids);live.forEach(f=>f())}
 let sync=()=>{},zone;
-function page(){const S=D.sets[cur],q=state[cur];document.title=S.title+' dashboard';
- app.replaceChildren(el('div',{class:'head'},T('h1',S.title+' dashboard'),el('a',{href:encodeURIComponent(S.name)+'.html'},'Full report')),T('p',[D.date,S.file,D.question].filter(Boolean).join(' · '),'sub'));
- if(D.sets.length>1)app.append(el('div',{class:'tabs',role:'group','aria-label':'Dataset'},D.sets.map((x,i)=>{const b=T('button',x.title);b.setAttribute('aria-pressed',i===cur);b.addEventListener('click',()=>{cur=i;page();app.querySelectorAll('.tabs button')[i].focus()});return b})));
+function page(){if(cur===D.sets.length)return versus();const S=D.sets[cur],q=state[cur];heading(S.title+' dashboard',[D.date,S.file,D.question],encodeURIComponent(S.name)+'.html');
  app.append(el('div',{class:'verdict v-'+S.verdict.level},el('b',{},({ready:'✓ ',caveats:'! ',revise:'✗ '})[S.verdict.level]+S.verdict.label),
   S.verdict.level==='ready'?null:el('details',{},el('summary',{},'Read this before using the figures'),list([...S.verdict.fix,...S.verdict.caveats]))));
  const c=[],opt=ms(S).map((m,i)=>[m===ROWS?-1:i,label(m)]);c.push([pick('Measure',opt,q.m,v=>q.m=+v),()=>q.m]);
@@ -64,8 +115,10 @@ function page(){const S=D.sets[cur],q=state[cur];document.title=S.title+' dashbo
  sync=()=>{c.forEach(([w,g])=>w.s.value=g());reset.disabled=!(ranged(S,q)||q.f.some(x=>x>=0))};
  app.append(el('div',{class:'filters'},c.map(x=>x[0].node),reset),zone=el('div',{}));body();
  if(S.headline||S.insights.length)app.append(el('div',{class:'card'},el('h3',{},'What the analysis found'),T('p',S.headline),list(S.insights),S.actions.length?el('h3',{},'Recommended actions'):null,list(S.actions),
-  el('p',{class:'sub'},'From the full analysis. This box does not change with the filters.')))}
-function body(){const S=D.sets[cur],q=state[cur],j=q.m,m=j<0?ROWS:S.measures[j],tot=sums(S,q).get(0);sync();live.length=0;
+  el('p',{class:'sub'},'From the full analysis. This box does not change with the filters.')));
+ else if(S.auto.length)app.append(el('div',{class:'card'},el('h3',{},'Key findings'),list(S.auto),el('p',{class:'sub'},'Automatic findings from the full analysis. This box does not change with the filters.')));
+ if(S.stats.length)app.append(el('div',{class:'card'},el('h3',{},'Statistics'),el('p',{class:'sub'},'Calculated on all rows. These tables do not change with the filters.'),S.stats.map(t=>el('details',t.title==='Statistical tests'?{open:''}:{},el('summary',{},t.title),table(t.columns,t.rows)))))}
+function body(){if(cur===D.sets.length)return versusBody();const S=D.sets[cur],q=state[cur],j=q.m,m=j<0?ROWS:S.measures[j],tot=sums(S,q).get(0);sync();live.length=0;
  const line=el('p',{class:'sub','aria-live':'polite'},`${full(tot?tot.n:0)} of ${full(S.rows)} rows shown`+(ranged(S,q)?`, ${S.time.periods[q.from]} to ${S.time.periods[q.to]}`:'')+q.f.map((v,k)=>v>=0?`, ${S.dims[k].name}: ${S.dims[k].values[v]}`:'').join(''));
  if(!tot)return zone.replaceChildren(line,el('p',{class:'note'},'No rows match these filters. Clear one of them to see figures again.'));
  const order=[...new Set([j,...S.measures.map((_,i)=>i),-1])].slice(0,5);
@@ -73,18 +126,21 @@ function body(){const S=D.sets[cur],q=state[cur],j=q.m,m=j<0?ROWS:S.measures[j],
  if(S.time){const t=trend(S,q,j),P=S.time.partial.filter(i=>i>=q.from&&i<=q.to).map(i=>S.time.periods[i]);
   if(t.x.length)kids.push(chart({type:'line',title:`${label(m)} by ${S.time.word}`,subtitle:P.length?`Incomplete ${S.time.word}s are counted in the figures but not drawn: ${P.join(', ')}`:'',x:t.x,unit:m.unit,series:[{name:m.name,values:t.v}]}));
   else kids.push(el('p',{class:'note'},`Only incomplete ${S.time.word}s are selected, so there is no line to draw.`))}
- const bars=S.dims.map((d,k)=>{const o=sums(S,q,k,k),a=[...o].map(([g,x])=>[g,val(S,x,j)]).filter(x=>x[1]!=null).sort((x,y)=>y[1]-x[1]),n=a.length;let b=a.slice(0,12);
+ const bars=S.dims.map((d,k)=>{const o=sums(S,q,k,k),a=[...o].map(([g,x])=>[g,val(S,x,j)]).filter(x=>x[1]!=null).sort((x,y)=>d.ordered?x[0]-y[0]:y[1]-x[1]),n=a.length;let b=a.slice(0,12);
   if(q.f[k]>=0&&!b.some(x=>x[0]===q.f[k])){const h=a.find(x=>x[0]===q.f[k]);if(h)b=[...b.slice(0,11),h]}
   if(!b.length)return null;const sel=b.findIndex(x=>x[0]===q.f[k]);
-  return chart({type:'bar',title:`${label(m)} by ${d.name}`,subtitle:(n>12?`Top 12 of ${n}. `:'')+'Select a bar to filter.',labels:b.map(x=>d.values[x[0]]),values:b.map(x=>x[1]),unit:m.unit,sel:sel<0?null:sel,pick:i=>{q.f[k]=q.f[k]===b[i][0]?-1:b[i][0];body()}})}).filter(Boolean);
+  return chart({type:'bar',title:`${label(m)} by ${d.name}`,subtitle:(n>12?`${d.ordered?'First':'Top'} 12 of ${n}. `:'')+'Select a bar to filter.',labels:b.map(x=>d.values[x[0]]),values:b.map(x=>x[1]),unit:m.unit,sel:sel<0?null:sel,pick:i=>{q.f[k]=q.f[k]===b[i][0]?-1:b[i][0];body()}})}).filter(Boolean);
  if(bars.length)kids.push(el('div',{class:'two'},bars));
+ const more=explore(S,q,j);if(more.length)kids.push(el('div',{class:'two'},more));
  kids.push(detail(S,q));zone.replaceChildren(...kids);live.forEach(f=>f())}
 function detail(S,q){const by=[...S.dims.map((d,k)=>[String(k),d.name]),...(S.time?[['p',S.time.word[0].toUpperCase()+S.time.word.slice(1)]]:[])];if(!by.length)return'';
  const p=q.group==='p',M=[ROWS,...S.measures],rows=[...sums(S,q,p?'p':+q.group)].map(([g,a])=>[p?(g<0?'(no date)':S.time.periods[g]):S.dims[+q.group].values[g],...M.map((m,i)=>val(S,a,i-1))]);
  rows.sort((a,b)=>{const x=a[q.sort],y=b[q.sort];if(x==null||y==null)return(x==null)-(y==null);return(typeof x==='string'?x.localeCompare(y,undefined,{numeric:true}):x-y)*(q.desc?-1:1)});
  const s=pick('Group by',by,q.group,v=>{q.group=v;q.sort=v==='p'?0:1;q.desc=true}),head=[by.find(x=>x[0]===q.group)[1],...M.map(label)].map((h,i)=>{const b=el('button',{type:'button',dir:'auto'},h+(q.sort===i?q.desc?' ▼':' ▲':''));
   b.addEventListener('click',()=>{q.desc=q.sort===i?!q.desc:i>0;q.sort=i;body();zone.querySelectorAll('th button')[i].focus()});return el('th',{scope:'col','aria-sort':q.sort===i?q.desc?'descending':'ascending':'none'},b)});
- return el('div',{class:'card'},el('div',{class:'head'},el('h3',{},'Details'),s.node),el('div',{class:'tall',tabindex:0},el('table',{},el('thead',{},el('tr',{},head)),el('tbody',{},rows.slice(0,200).map(r=>el('tr',{},r.map((v,i)=>T('td',i?full(v,M[i-1].unit):v))))))),
+ return el('div',{class:'card'},el('div',{class:'head'},el('h3',{},'Details'),s.node,press('Download this table (CSV)',()=>save(S.name+' table.csv',[[by.find(x=>x[0]===q.group)[1],...M.map(label)],...rows]))),el('div',{class:'tall',tabindex:0},el('table',{},el('thead',{},el('tr',{},head)),el('tbody',{},rows.slice(0,200).map(r=>el('tr',{},r.map((v,i)=>T('td',i?full(v,M[i-1].unit):v))))))),
   rows.length>200?el('p',{class:'sub'},`First 200 of ${rows.length} shown.`):null,S.notes.length?list(S.notes):null)}
-page();let tm,wide=innerWidth;addEventListener('resize',()=>{if(innerWidth===wide)return;wide=innerWidth;clearTimeout(tm);tm=setTimeout(()=>live.forEach(f=>f()),120)});
+if(location.hash==='#print'){const all=names().map((_,i)=>{cur=i;page();app.querySelectorAll('details:not(.astable)').forEach(d=>d.open=true);return el('section',{class:'set'},[...app.childNodes])});app.replaceChildren(...all)}
+else page();
+let tm,wide=innerWidth;addEventListener('resize',()=>{if(innerWidth===wide)return;wide=innerWidth;clearTimeout(tm);if(location.hash!=='#print')tm=setTimeout(()=>live.forEach(f=>f()),120)});
 </script></body></html>

@@ -84,6 +84,7 @@ def compare(run_dir, names, mapping=None):
     role = lambda n, k: P[n]["columns"][alias[n][k]]["role"]
     nums = [k for k in shared if all(role(n, k) in ("measure", "binary") for n in names)]
     cats = [k for k in shared if all(role(n, k) == "category" for n in names)]
+    ctx.out["data"]["shared"] = {"datasets": names, **{w: [{n: alias[n][k] for n in names} for k in ks] for w, ks in (("measures", nums), ("dims", cats))}}
     ctx.table("Datasets side by side", ["", *names],
               [["Rows", *[f"{len(D[n]):,}" for n in names]], ["Columns", *[len(D[n].columns) for n in names]],
                ["Main measure", *[plan["datasets"][n].get("target") or "-" for n in names]],

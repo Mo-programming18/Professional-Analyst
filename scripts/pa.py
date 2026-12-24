@@ -534,6 +534,7 @@ def main():
     p = sub.add_parser("compare", help="compare datasets"); p.add_argument("run"); p.add_argument("--datasets"); p.add_argument("--map", action="append")
     p = sub.add_parser("check", help="verify written insights against the evidence"); p.add_argument("run")
     p = sub.add_parser("report", help="build the reports and the dashboard"); p.add_argument("run"); p.add_argument("--draft", action="store_true"); p.add_argument("--no-dashboard", action="store_true")
+    p.add_argument("--no-points", action="store_true", help="leave single values out of the dashboard (no histogram, box or scatter plots)")
     p = sub.add_parser("agents", help="list agents"); p.add_argument("run", nargs="?")
     a = ap.parse_args()
     if a.cmd in ("check", "report"):
