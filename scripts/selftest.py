@@ -36,7 +36,8 @@ def make(d):
     s.insert(0, "order_id", [f"X{i}" for i in range(n)])
     s["quantity"], s["unit_price"] = r.integers(1, 6, n), r.uniform(5, 50, n).round(2)
     s["revenue"] = (s.quantity * s.unit_price).round(2)
-    truth = {"rows": n, "revenue": s.revenue.sum()}
+    truth = {"rows": n, "revenue": s.revenue.sum(),
+             "north25": s.revenue[(s.region == "North") & (s.order_date >= "2025-01-01")].sum()}
     m = s.assign(order_date=s.order_date.dt.strftime("%d/%m/%Y"), revenue=s.revenue.map("${:,.2f}".format))
     m.loc[:30, "region"] = m.loc[:30, "region"].str.upper()
     pd.concat([m, m.head(25)]).to_csv(d / "sales.csv", index=False)
@@ -128,6 +129,15 @@ def main():
             ok("Comparison finds the higher branch", "revenue is higher in branch" in c.result(), c.result()[:300])
             r.result()
             ok("Comparison shows growth", " vs 2024-12 to 2025-11: " in c.result(), c.result()[:400])
+        html = (run / "reports" / "dashboard.html").read_text(encoding="utf-8")
+        sets = {s["name"]: s for s in json.loads(html.split('type="application/json">', 1)[1].split("</script>", 1)[0])["sets"]}
+        s = sets["sales"]
+        i, k = [m["name"] for m in s["measures"]].index("revenue"), [d["name"] for d in s["dims"]].index("region")
+        north, first, c = s["dims"][k]["values"].index("North"), s["time"]["periods"].index("2025-01"), s["cells"]
+        got = sum(v for v, d, p in zip(c["s"][i], c["d"][k], c["p"]) if d == north and p >= first)
+        ok("Dashboard totals are exact, also when filtered", abs(sum(c["s"][i]) - truth["revenue"]) < .01 and abs(got - truth["north25"]) < .01, (got, truth["north25"]))
+        ok("Every dataset has a dashboard tab", set(sets) == {"sales", "branch", "test", "noise", "ragged", "odd"}, set(sets))
+        ok("The dashboard is offline and holds no row IDs", "X17" not in html and "<script src" not in html and "/*CSS*/" not in html and "/*JS*/" not in html)
         ok("Reports are written", (run / "reports" / "sales.html").stat().st_size > 10_000 and (run / "reports" / "index.html").exists())
     print("\n" + ("All tests passed" if not FAILED else f"{len(FAILED)} problem(s):\n- " + "\n- ".join(FAILED)))
     sys.exit(bool(FAILED))

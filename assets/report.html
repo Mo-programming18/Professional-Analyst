@@ -41,6 +41,7 @@ th,td{text-align:start;padding:6px 14px 6px 0;border-bottom:1px solid var(--line
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent),app=document.getElementById('app'),tip=document.getElementById('tip');
+/*shared:start*/
 // All dataset text goes through textContent, so nothing in the data can run as code.
 function el(t,a={},...k){const e=document.createElement(t);for(const[n,v]of Object.entries(a))if(v!=null)e.setAttribute(n,v);for(const c of k.flat())if(c!=null)e.append(c);return e}
 function sv(t,a={},txt){const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const[n,v]of Object.entries(a))e.setAttribute(n,v);if(txt!=null)e.textContent=txt;return e}
@@ -57,9 +58,11 @@ const draw={
   const mx=Math.max(0,...c.values),mn=Math.min(0,...c.values),x0=lw+(mn<0?pad:0),w=Math.max(40,W-x0-pad),X=v=>x0+(v-mn)/((mx-mn)||1)*w,s=sv('svg',{viewBox:`0 0 ${W} ${n*row+6}`,height:n*row+6});
   c.values.forEach((v,i)=>{const y=i*row+5,h=18,a=X(0),b=X(v),L=Math.abs(b-a),r=Math.min(4,L),d=v>=0?1:-1;
    s.append(sv('text',{x:lw-8,y:y+13,'text-anchor':'end',class:'v'},cut(c.labels[i],Math.floor(lw/7))));
-   if(L>0)s.append(sv('path',{d:`M${a} ${y}H${b-d*r}Q${b} ${y} ${b} ${y+r}V${y+h-r}Q${b} ${y+h} ${b-d*r} ${y+h}H${a}Z`,fill:v<0?'var(--neg)':'var(--s1)'}));
+   if(L>0)s.append(sv('path',{d:`M${a} ${y}H${b-d*r}Q${b} ${y} ${b} ${y+r}V${y+h-r}Q${b} ${y+h} ${b-d*r} ${y+h}H${a}Z`,fill:v<0?'var(--neg)':'var(--s1)','fill-opacity':c.sel!=null&&c.sel!==i?.3:1}));
    s.append(sv('text',{x:b+d*6,y:y+13,'text-anchor':v<0?'end':'start',class:'v'},(c.signed&&v>0?'+':'')+short(v,c.unit)));
-   const hit=sv('rect',{x:0,y:i*row,width:W,height:row,fill:'transparent'});hover(hit,`${c.labels[i]}\n${(c.signed&&v>0?'+':'')+full(v,c.unit)}`);s.append(hit)});
+   const hit=sv('rect',{x:0,y:i*row,width:W,height:row,fill:'transparent'});hover(hit,`${c.labels[i]}\n${(c.signed&&v>0?'+':'')+full(v,c.unit)}`);
+   if(c.pick){hit.style.cursor='pointer';hit.setAttribute('role','button');hit.setAttribute('aria-pressed',c.sel===i);hit.addEventListener('click',()=>{tip.style.opacity=0;c.pick(i)});hit.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();c.pick(i)}})}
+   s.append(hit)});
   s.append(sv('line',{x1:X(0),x2:X(0),y1:0,y2:n*row,stroke:'var(--axis)'}));return s},
  line(c,W){const H=270,l=54,r=16,t=10,b=28,n=c.x.length,all=[...c.series.flatMap(s=>s.values),...(c.band?[...c.band.lo,...c.band.hi]:[])].filter(v=>v!=null);
   let lo=Math.min(...all),hi=Math.max(...all);if(lo>0&&lo<.5*hi)lo=0;const tk=ticks(lo,hi);lo=tk[0];hi=tk[tk.length-1];
@@ -104,10 +107,11 @@ const kpis=k=>k.length?el('div',{class:'kpis'},k.map(x=>el('div',{title:full(x.v
 const verdict=(v,more)=>el('div',{class:'verdict v-'+v.level},el('b',{},({ready:'✓ ',caveats:'! ',revise:'✗ '})[v.level]+v.label),
  more?el('span',{class:'sub'},{ready:' The figures, data quality and citations passed every automatic check.',caveats:' Do not share this without these points:',revise:' Fix these before sharing:'}[v.level]):null,
  more?list([...v.fix,...v.caveats]):null,more?el('p',{class:'sub'},'Automatic checks cannot judge whether the right question was asked or why something happened.'):null);
-if(D.index){app.append(el('h1',{},'Analysis overview'),T('p',[D.date,D.question].filter(Boolean).join(' · '),'sub'));
+/*shared:end*/
+if(D.index){app.append(el('h1',{},'Analysis overview'),T('p',[D.date,D.question].filter(Boolean).join(' · '),'sub'),D.dash?el('p',{},el('a',{href:'dashboard.html'},'Open the interactive dashboard')):null);
  for(const p of D.index)app.append(el('div',{class:'card'},el('h3',{},el('a',{href:encodeURIComponent(p.name)+'.html'},p.title)),verdict(p.verdict),p.headline?T('p',p.headline):null,p.kpis.length?kpis(p.kpis):null))}
 else{const I=D.insights;
- if(D.links.length)app.append(el('nav',{},el('a',{href:'index.html'},'Overview'),D.links.map(l=>el('a',{href:encodeURIComponent(l.file),'aria-current':l.name===D.name?'page':null},l.name.replaceAll('_',' ')))));
+ if(D.links.length||D.dash)app.append(el('nav',{},D.links.length?el('a',{href:'index.html'},'Overview'):null,D.dash?el('a',{href:'dashboard.html'},'Dashboard'):null,D.links.map(l=>el('a',{href:encodeURIComponent(l.file),'aria-current':l.name===D.name?'page':null},l.name.replaceAll('_',' ')))));
  app.append(T('h1',D.title),T('p',[D.date,D.plan.file,D.question].filter(Boolean).join(' · '),'sub'));
  if(I)app.append(T('p',I.headline,'headline'),T('p',I.summary));else app.append(el('p',{class:'note'},'Draft: this version holds automatic findings only. The written interpretation has not been added.'));
  app.append(verdict(D.verdict,true));

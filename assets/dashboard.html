@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analysis dashboard</title>
+<style>/*CSS*/
+main{max-width:1240px;padding-top:22px}h1{font-size:1.5rem}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0}
+button,select{font:inherit;font-size:.92rem;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:7px;padding:6px 10px;min-height:36px}
+button{cursor:pointer}select{max-width:210px}:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.filters{position:sticky;top:0;z-index:5;background:var(--page);display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;padding:12px 0;margin:10px 0 4px;border-bottom:1px solid var(--line)}
+.filters label{display:grid;gap:3px;font-size:.8rem;color:var(--ink2)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0}
+.tiles .card{margin:0;padding:14px 16px}.tiles b{display:block;font-size:1.6rem;font-weight:600;line-height:1.25}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:14px}.two .card{margin:0}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+th button{border:0;background:none;padding:2px 0;min-height:0;color:inherit;font-weight:500;font-size:.88rem;text-align:start}
+td:not(:first-child),th:not(:first-child){text-align:end;padding-right:6px;padding-left:14px}
+.tall{max-height:440px;overflow:auto}
+@media(max-width:700px){.filters{position:static}.filters label,.filters select{flex:1 1 130px;max-width:none;width:100%}}
+@media print{.filters,.tabs,button{display:none}}
+</style>
+</head>
+<body><main id="app"></main><div id="tip" role="status"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent),app=document.getElementById('app'),tip=document.getElementById('tip');
+/*JS*/
+const ROWS={name:'Rows',agg:'sum',rate:false,unit:''},state=D.sets.map(s=>({m:s.main?0:-1,from:0,to:s.time?s.time.periods.length-1:0,f:s.dims.map(()=>-1),group:s.dims.length?'0':'p',sort:1,desc:true}));
+let cur=0;
+const p1=v=>new Intl.NumberFormat('en',{maximumFractionDigits:1}).format(v);
+const ms=S=>[...S.measures,ROWS],label=m=>m===ROWS?'Rows':`${m.name} (${m.rate?'share':m.agg==='sum'?'total':'average'})`;
+const ranged=(S,q)=>S.time&&(q.from>0||q.to<S.time.periods.length-1);
+// Adds up the groups that pass the filters. Averages divide the summed values by the summed counts.
+function sums(S,q,by,skip,from=q.from,to=q.to,all){const c=S.cells,k=S.measures.length,o=new Map(),r=all?false:from!==q.from||to!==q.to||ranged(S,q);
+ for(let i=0;i<c.n.length;i++){if(!all){if(r&&(c.p[i]<from||c.p[i]>to))continue;let bad=false;for(let d=0;d<q.f.length;d++)if(d!==skip&&q.f[d]>=0&&c.d[d][i]!==q.f[d]){bad=true;break}if(bad)continue}
+  const g=by==null?0:by==='p'?c.p[i]:c.d[by][i];let a=o.get(g);if(!a)o.set(g,a={n:0,s:Array(k).fill(0),c:Array(k).fill(0)});
+  a.n+=c.n[i];for(let j=0;j<k;j++){a.s[j]+=c.s[j][i];a.c[j]+=c.c[j][i]}}
+ return o}
+function val(S,a,j){if(!a)return null;if(j<0||j>=S.measures.length)return a.n;const m=S.measures[j];return a.c[j]?m.agg==='sum'?a.s[j]:a.s[j]/a.c[j]*(m.rate?100:1):null}
+function trend(S,q,j){const m=j<0?ROWS:S.measures[j],o=sums(S,q,'p',null),x=[],v=[],P=new Set(S.time.partial);
+ for(let i=q.from;i<=q.to;i++)if(!P.has(i)){const y=val(S,o.get(i),j);x.push(S.time.periods[i]);v.push(y==null&&m.agg==='sum'?0:y)}
+ return{x,v}}
+function kpi(S,q,j){const m=j<0?ROWS:S.measures[j],v=val(S,sums(S,q).get(0),j);let sub='';
+ if(v!=null&&ranged(S,q)){const n=q.to-q.from+1,P=S.time.partial,a=q.from-n,ok=a>=0&&!P.some(i=>i>=a&&i<=q.to),b=ok?val(S,sums(S,q,null,null,a,q.from-1).get(0),j):null;
+  if(b)sub=(m.rate||m.unit==='%'?`${v>=b?'+':''}${p1(v-b)} points`:`${v>=b?'+':''}${p1(100*(v-b)/Math.abs(b))}%`)+` vs the ${n>1?n+' '+S.time.word+'s':S.time.word} before`}
+ if(!sub&&v!=null&&(ranged(S,q)||q.f.some(x=>x>=0))){const t=val(S,sums(S,q,null,null,0,0,true).get(0),j);
+  if(m.agg==='sum'&&t>0&&v>=0&&v<=t)sub=`${p1(100*v/t)}% of all`;else if(t!=null)sub=`${short(t,m.unit)} overall`}
+ return el('div',{class:'card',title:full(v,m.unit)},T('span',label(m),'sub'),el('b',{},short(v,m.unit)),el('span',{class:'sub'},sub||'\u00a0'))}
+const pick=(text,opts,value,on)=>{const s=el('select',{},opts.map(([v,t])=>el('option',{value:v},t)));s.value=value;s.addEventListener('change',()=>{on(s.value);body()});return{node:el('label',{},text,s),s}};
+let sync=()=>{},zone;
+function page(){const S=D.sets[cur],q=state[cur];document.title=S.title+' dashboard';
+ app.replaceChildren(el('div',{class:'head'},T('h1',S.title+' dashboard'),el('a',{href:encodeURIComponent(S.name)+'.html'},'Full report')),T('p',[D.date,S.file,D.question].filter(Boolean).join(' · '),'sub'));
+ if(D.sets.length>1)app.append(el('div',{class:'tabs',role:'group','aria-label':'Dataset'},D.sets.map((x,i)=>{const b=T('button',x.title);b.setAttribute('aria-pressed',i===cur);b.addEventListener('click',()=>{cur=i;page();app.querySelectorAll('.tabs button')[i].focus()});return b})));
+ app.append(el('div',{class:'verdict v-'+S.verdict.level},el('b',{},({ready:'✓ ',caveats:'! ',revise:'✗ '})[S.verdict.level]+S.verdict.label),
+  S.verdict.level==='ready'?null:el('details',{},el('summary',{},'Read this before using the figures'),list([...S.verdict.fix,...S.verdict.caveats]))));
+ const c=[],opt=ms(S).map((m,i)=>[m===ROWS?-1:i,label(m)]);c.push([pick('Measure',opt,q.m,v=>q.m=+v),()=>q.m]);
+ if(S.time){const P=S.time.periods.map((p,i)=>[i,p+(S.time.partial.includes(i)?' (incomplete)':'')]);
+  c.push([pick('From',P,q.from,v=>{q.from=+v;if(q.to<q.from)q.to=q.from}),()=>q.from],[pick('To',P,q.to,v=>{q.to=+v;if(q.from>q.to)q.from=q.to}),()=>q.to])}
+ S.dims.forEach((d,k)=>c.push([pick(d.name,[[-1,'All'],...d.values.map((v,i)=>[i,v])],q.f[k],v=>q.f[k]=+v),()=>q.f[k]]));
+ const reset=el('button',{type:'button'},'Clear filters');reset.addEventListener('click',()=>{q.f.fill(-1);q.from=0;q.to=S.time?S.time.periods.length-1:0;body()});
+ sync=()=>{c.forEach(([w,g])=>w.s.value=g());reset.disabled=!(ranged(S,q)||q.f.some(x=>x>=0))};
+ app.append(el('div',{class:'filters'},c.map(x=>x[0].node),reset),zone=el('div',{}));body();
+ if(S.headline||S.insights.length)app.append(el('div',{class:'card'},el('h3',{},'What the analysis found'),T('p',S.headline),list(S.insights),S.actions.length?el('h3',{},'Recommended actions'):null,list(S.actions),
+  el('p',{class:'sub'},'From the full analysis. This box does not change with the filters.')))}
+function body(){const S=D.sets[cur],q=state[cur],j=q.m,m=j<0?ROWS:S.measures[j],tot=sums(S,q).get(0);sync();live.length=0;
+ const line=el('p',{class:'sub','aria-live':'polite'},`${full(tot?tot.n:0)} of ${full(S.rows)} rows shown`+(ranged(S,q)?`, ${S.time.periods[q.from]} to ${S.time.periods[q.to]}`:'')+q.f.map((v,k)=>v>=0?`, ${S.dims[k].name}: ${S.dims[k].values[v]}`:'').join(''));
+ if(!tot)return zone.replaceChildren(line,el('p',{class:'note'},'No rows match these filters. Clear one of them to see figures again.'));
+ const order=[...new Set([j,...S.measures.map((_,i)=>i),-1])].slice(0,5);
+ const kids=[line,el('div',{class:'tiles'},order.map(i=>kpi(S,q,i)))];
+ if(S.time){const t=trend(S,q,j),P=S.time.partial.filter(i=>i>=q.from&&i<=q.to).map(i=>S.time.periods[i]);
+  if(t.x.length)kids.push(chart({type:'line',title:`${label(m)} by ${S.time.word}`,subtitle:P.length?`Incomplete ${S.time.word}s are counted in the figures but not drawn: ${P.join(', ')}`:'',x:t.x,unit:m.unit,series:[{name:m.name,values:t.v}]}));
+  else kids.push(el('p',{class:'note'},`Only incomplete ${S.time.word}s are selected, so there is no line to draw.`))}
+ const bars=S.dims.map((d,k)=>{const o=sums(S,q,k,k),a=[...o].map(([g,x])=>[g,val(S,x,j)]).filter(x=>x[1]!=null).sort((x,y)=>y[1]-x[1]),n=a.length;let b=a.slice(0,12);
+  if(q.f[k]>=0&&!b.some(x=>x[0]===q.f[k])){const h=a.find(x=>x[0]===q.f[k]);if(h)b=[...b.slice(0,11),h]}
+  if(!b.length)return null;const sel=b.findIndex(x=>x[0]===q.f[k]);
+  return chart({type:'bar',title:`${label(m)} by ${d.name}`,subtitle:(n>12?`Top 12 of ${n}. `:'')+'Select a bar to filter.',labels:b.map(x=>d.values[x[0]]),values:b.map(x=>x[1]),unit:m.unit,sel:sel<0?null:sel,pick:i=>{q.f[k]=q.f[k]===b[i][0]?-1:b[i][0];body()}})}).filter(Boolean);
+ if(bars.length)kids.push(el('div',{class:'two'},bars));
+ kids.push(detail(S,q));zone.replaceChildren(...kids);live.forEach(f=>f())}
+function detail(S,q){const by=[...S.dims.map((d,k)=>[String(k),d.name]),...(S.time?[['p',S.time.word[0].toUpperCase()+S.time.word.slice(1)]]:[])];if(!by.length)return'';
+ const p=q.group==='p',M=[ROWS,...S.measures],rows=[...sums(S,q,p?'p':+q.group)].map(([g,a])=>[p?(g<0?'(no date)':S.time.periods[g]):S.dims[+q.group].values[g],...M.map((m,i)=>val(S,a,i-1))]);
+ rows.sort((a,b)=>{const x=a[q.sort],y=b[q.sort];if(x==null||y==null)return(x==null)-(y==null);return(typeof x==='string'?x.localeCompare(y,undefined,{numeric:true}):x-y)*(q.desc?-1:1)});
+ const s=pick('Group by',by,q.group,v=>{q.group=v;q.sort=v==='p'?0:1;q.desc=true}),head=[by.find(x=>x[0]===q.group)[1],...M.map(label)].map((h,i)=>{const b=el('button',{type:'button',dir:'auto'},h+(q.sort===i?q.desc?' ▼':' ▲':''));
+  b.addEventListener('click',()=>{q.desc=q.sort===i?!q.desc:i>0;q.sort=i;body();zone.querySelectorAll('th button')[i].focus()});return el('th',{scope:'col','aria-sort':q.sort===i?q.desc?'descending':'ascending':'none'},b)});
+ return el('div',{class:'card'},el('div',{class:'head'},el('h3',{},'Details'),s.node),el('div',{class:'tall',tabindex:0},el('table',{},el('thead',{},el('tr',{},head)),el('tbody',{},rows.slice(0,200).map(r=>el('tr',{},r.map((v,i)=>T('td',i?full(v,M[i-1].unit):v))))))),
+  rows.length>200?el('p',{class:'sub'},`First 200 of ${rows.length} shown.`):null,S.notes.length?list(S.notes):null)}
+page();let tm,wide=innerWidth;addEventListener('resize',()=>{if(innerWidth===wide)return;wide=innerWidth;clearTimeout(tm);tm=setTimeout(()=>live.forEach(f=>f()),120)});
+</script></body></html>

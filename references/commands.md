@@ -8,7 +8,7 @@
 | `status RUN` | Progress in text. `RUN/progress.html` is the live page. |
 | `compare RUN [--datasets a,b] [--map a.col=b.col]` | Compare datasets after a run. |
 | `check RUN` | Test figures, dates, direction words and citations against the evidence. Exit code 2 means something needs fixing. |
-| `report RUN [--draft]` | Build reports. `--draft` allows missing insights. |
+| `report RUN [--draft] [--no-dashboard]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. |
 | `agents [RUN]` | List agents, including the run's custom ones. |
 
 ## Settings: `--set dataset.key=value` (`*` = every dataset)
@@ -40,5 +40,5 @@ Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `s
 RUN/plan.md, plan.json, status.json, progress.html
 RUN/<dataset>/profile.json, clean.csv, findings.md, insights.json, results/<agent>.json
 RUN/comparison/findings.md, insights.json
-RUN/reports/*.html, *.md
+RUN/reports/dashboard.html, *.html, *.md
 ```

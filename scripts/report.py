@@ -2,6 +2,7 @@
 import json, re, sys, time
 from pathlib import Path
 
+import dashboard
 from pacore import read_json
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
@@ -226,6 +227,8 @@ def cmd_report(a):
     tpl = (ASSETS / "report.html").read_text(encoding="utf-8")
     links = [{"name": n, "file": f"{n}.html"} for n in names]
     index = []
+    cubes = {} if a.no_dashboard else dashboard.cubes(run, plan, names)
+    (out / "dashboard.html").unlink(missing_ok=True)     # never leave one that shows older figures
     for ds in names:
         ins, e, w = got[ds]
         ins = None if e else ins
@@ -237,7 +240,7 @@ def cmd_report(a):
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
         v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
         page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
-                "plan": plan["datasets"].get(ds, {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [],
+                "plan": plan["datasets"].get(ds, {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes),
                 "kpis": R.get("descriptive", {}).get("data", {}).get("kpis", []),
                 "results": [{"agent": x, "stage": R[x].get("stage", x if x == "comparison" else "descriptive"), **{k: R[x][k] for k in ("findings", "tables", "charts", "caveats")}} for x in agents],
                 "cleaning": R.get("cleaner"), "checks": R.get("quality", {}).get("data", {}).get("checks", [])}
@@ -250,10 +253,12 @@ def cmd_report(a):
         print(f"  Verdict: {v['label']}" + "".join(f"\n    - {x}" for x in v["fix"] + v["caveats"]))
     if len(index) > 1:
         blob = json.dumps({"index": [{"name": p["name"], "verdict": p["verdict"], "title": p["title"], "headline": (p["insights"] or {}).get("headline", ""),
-                                      "kpis": p["kpis"][:3]} for p in index], "date": time.strftime("%Y-%m-%d"), "question": plan["question"]},
+                                      "kpis": p["kpis"][:3]} for p in index], "dash": bool(cubes), "date": time.strftime("%Y-%m-%d"), "question": plan["question"]},
                           ensure_ascii=False).replace("</", "<\\/")
         (out / "index.html").write_text(tpl.replace("__TITLE__", "Analysis overview").replace("__DATA__", blob), encoding="utf-8")
         print(out / "index.html")
+    if cubes:
+        print(f"Dashboard: {dashboard.build(out, (ASSETS / 'dashboard.html').read_text(encoding='utf-8'), tpl, index, cubes, plan['question'], time.strftime('%Y-%m-%d'))}")
 
 
 def markdown(p):
