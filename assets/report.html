@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--line:rgba(11,11,11,.1);
+--s1:#257de0;--s2:#f47230;--neg:#ec4647;--mid:#efefef;--good:#006c10;--warn:#8a5a00;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;
+--line:rgba(255,255,255,.1);--s1:#338ced;--s2:#e76624;--neg:#eb6263;--mid:#383838;--good:#53c556;--warn:#fbb315;--bad:#eb6263}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:1.9rem;line-height:1.2;margin:.2em 0;text-wrap:balance}h2{font-size:1.35rem;margin:2.4em 0 .6em}h3{font-size:1.05rem;margin:0 0 .35em}
+p{margin:.4em 0;max-width:72ch}.sub{color:var(--ink2);font-size:.9rem}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:20px;font-size:.92rem}a{color:var(--s1)}nav [aria-current]{color:var(--ink);font-weight:600;text-decoration:none}
+.headline{font-size:1.3rem;line-height:1.4;font-weight:600;max-width:46ch;margin:18px 0 8px;text-wrap:pretty}
+.kpis{display:flex;flex-wrap:wrap;gap:14px 40px;margin:26px 0;padding:18px 0;border-block:1px solid var(--line)}
+.kpis div{min-width:110px}.kpis b{display:block;font-size:1.65rem;font-weight:600;line-height:1.2}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:14px 0}
+.insight{border-top:1px solid var(--line);padding:16px 0}.insight:first-of-type{border-top:0}
+ol.recs{padding-left:1.3em}ol.recs li{margin:0 0 16px;padding-left:4px}
+ul.f{padding-left:1.1em;max-width:78ch}ul.f li{margin:.45em 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:14px;align-items:start}.grid .card{margin:0;min-width:0}
+.chart{position:relative;margin-top:8px}.chart svg{display:block;width:100%;overflow:visible}.chart text{fill:var(--ink2);font-size:12px}.chart text.v{fill:var(--ink)}
+.legend{display:flex;gap:16px;font-size:.85rem;color:var(--ink2);margin-top:6px}.legend i{display:inline-block;width:16px;height:0;border-top:2px solid;margin-right:6px;vertical-align:middle}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);font-size:.82rem;padding:5px 9px;border-radius:6px;opacity:0;white-space:pre-line;z-index:9;max-width:280px}
+details{margin-top:8px}summary{cursor:pointer;color:var(--ink2);font-size:.9rem}
+.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:.88rem;width:100%;margin:8px 0;font-variant-numeric:tabular-nums}
+th,td{text-align:start;padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}
+.note{border-inline-start:3px solid var(--s2);padding:8px 14px;background:var(--surface);margin:16px 0}
+.pass{color:var(--good)}.warn{color:var(--warn)}.fail{color:var(--bad)}
+[hidden]{display:none}
+@media print{body{background:#fff}main{max-width:none;padding:0}.card,.insight{break-inside:avoid}nav{display:none}}
+</style>
+</head>
+<body><main id="app"></main><div id="tip" role="status"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent),app=document.getElementById('app'),tip=document.getElementById('tip');
+// All dataset text goes through textContent, so nothing in the data can run as code.
+function el(t,a={},...k){const e=document.createElement(t);for(const[n,v]of Object.entries(a))if(v!=null)e.setAttribute(n,v);for(const c of k.flat())if(c!=null)e.append(c);return e}
+function sv(t,a={},txt){const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const[n,v]of Object.entries(a))e.setAttribute(n,v);if(txt!=null)e.textContent=txt;return e}
+const T=(t,x,c)=>el(t,{dir:'auto',class:c},x);
+const full=(v,u='')=>v==null?'n/a':new Intl.NumberFormat('en',{maximumFractionDigits:Math.abs(v)>=1000?0:Math.abs(v)>=1?2:4}).format(v)+(u||'');
+const short=(v,u='')=>v==null?'n/a':(Math.abs(v)>=1e4?new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(v):full(v))+(u||'');
+function ticks(a,b,n=5){if(a===b)b=a+1;const r=(b-a)/n,p=10**Math.floor(Math.log10(r)),s=[1,2,2.5,5,10].find(k=>k*p>=r)*p,o=[];for(let v=Math.floor(a/s)*s;v<b+s*.999;v+=s)o.push(+v.toPrecision(12));return o}
+function hover(e,t){const show=(x,y)=>{tip.textContent=t;tip.style.opacity=1;const w=tip.offsetWidth;tip.style.left=Math.max(4,Math.min(innerWidth-w-8,x+12))+'px';tip.style.top=Math.max(4,y-tip.offsetHeight-10)+'px'};
+ e.addEventListener('pointermove',v=>show(v.clientX,v.clientY));e.addEventListener('pointerleave',()=>tip.style.opacity=0);
+ e.setAttribute('tabindex',0);e.setAttribute('role','img');e.setAttribute('aria-label',t);e.addEventListener('focus',()=>{const r=e.getBoundingClientRect();show(r.right,r.top)});e.addEventListener('blur',()=>tip.style.opacity=0)}
+const cut=(s,n)=>{s=String(s);return s.length>n?s.slice(0,n-1)+'…':s};
+const draw={
+ bar(c,W){const n=c.labels.length,row=30,neg=c.values.some(v=>v<0),lw=Math.min(W*.36,Math.max(...c.labels.map(l=>Math.min(String(l).length,30)))*7+10),pad=66;
+  const mx=Math.max(0,...c.values),mn=Math.min(0,...c.values),x0=lw+(mn<0?pad:0),w=Math.max(40,W-x0-pad),X=v=>x0+(v-mn)/((mx-mn)||1)*w,s=sv('svg',{viewBox:`0 0 ${W} ${n*row+6}`,height:n*row+6});
+  c.values.forEach((v,i)=>{const y=i*row+5,h=18,a=X(0),b=X(v),L=Math.abs(b-a),r=Math.min(4,L),d=v>=0?1:-1;
+   s.append(sv('text',{x:lw-8,y:y+13,'text-anchor':'end',class:'v'},cut(c.labels[i],Math.floor(lw/7))));
+   if(L>0)s.append(sv('path',{d:`M${a} ${y}H${b-d*r}Q${b} ${y} ${b} ${y+r}V${y+h-r}Q${b} ${y+h} ${b-d*r} ${y+h}H${a}Z`,fill:v<0?'var(--neg)':'var(--s1)'}));
+   s.append(sv('text',{x:b+d*6,y:y+13,'text-anchor':v<0?'end':'start',class:'v'},(c.signed&&v>0?'+':'')+short(v,c.unit)));
+   const hit=sv('rect',{x:0,y:i*row,width:W,height:row,fill:'transparent'});hover(hit,`${c.labels[i]}\n${(c.signed&&v>0?'+':'')+full(v,c.unit)}`);s.append(hit)});
+  s.append(sv('line',{x1:X(0),x2:X(0),y1:0,y2:n*row,stroke:'var(--axis)'}));return s},
+ line(c,W){const H=270,l=54,r=16,t=10,b=28,n=c.x.length,all=[...c.series.flatMap(s=>s.values),...(c.band?[...c.band.lo,...c.band.hi]:[])].filter(v=>v!=null);
+  let lo=Math.min(...all),hi=Math.max(...all);if(lo>0&&lo<.5*hi)lo=0;const tk=ticks(lo,hi);lo=tk[0];hi=tk[tk.length-1];
+  const X=i=>l+(n<2?.5:i/(n-1))*(W-l-r),Y=v=>t+(1-(v-lo)/(hi-lo))*(H-t-b),s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H});
+  for(const v of tk){s.append(sv('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:v===0?'var(--axis)':'var(--grid)'}));s.append(sv('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},short(v,c.unit)))}
+  const step=Math.ceil(n/Math.max(2,Math.floor((W-l)/90)));for(let i=0;i<n;i+=step)s.append(sv('text',{x:X(i),y:H-8,'text-anchor':i?'middle':'start'},c.x[i].split('/')[0]));
+  if(c.band){const ix=c.x.map((_,i)=>i).filter(i=>c.band.lo[i]!=null);s.append(sv('path',{d:'M'+ix.map(i=>X(i)+' '+Y(c.band.hi[i])).join('L')+'L'+ix.reverse().map(i=>X(i)+' '+Y(c.band.lo[i])).join('L')+'Z',fill:'var(--s2)','fill-opacity':.15}))}
+  c.series.forEach((q,k)=>{let d='',pen=false;q.values.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+X(i)+' '+Y(v);pen=true});
+   s.append(sv('path',{d,fill:'none',stroke:q.ref?'var(--ink2)':`var(--s${k+1})`,'stroke-width':q.ref?1.5:2,'stroke-linejoin':'round','stroke-linecap':'round',...(q.ref?{'stroke-dasharray':'6 4'}:{})}))});
+  for(const i of c.marks||[])s.append(sv('circle',{cx:X(i),cy:Y(c.series[0].values[i]),r:5,fill:'var(--s1)',stroke:'var(--surface)','stroke-width':2}));
+  const g=sv('line',{y1:t,y2:H-b,stroke:'var(--axis)',opacity:0});s.append(g);
+  for(let i=0;i<n;i++){const w=(W-l-r)/Math.max(n-1,1),h=sv('rect',{x:X(i)-w/2,y:t,width:w,height:H-t-b,fill:'transparent'});
+   hover(h,c.x[i]+c.series.filter(q=>q.values[i]!=null&&!(q.name==='Forecast'&&c.series[0].values[i]!=null)).map(q=>`\n${q.name}: ${full(q.values[i],c.unit)}`).join('')+(c.band&&c.band.lo[i]!=null&&c.series[0].values[i]==null?`\nRange: ${full(c.band.lo[i],c.unit)} to ${full(c.band.hi[i],c.unit)}`:''));
+   if(n>40)h.removeAttribute('tabindex');
+   h.addEventListener('pointerenter',()=>{g.setAttribute('x1',X(i));g.setAttribute('x2',X(i));g.setAttribute('opacity',1)});h.addEventListener('pointerleave',()=>g.setAttribute('opacity',0));s.append(h)}
+  return s},
+ hist(c,W){const H=230,l=50,r=10,t=8,b=40,n=c.counts.length,tk=ticks(0,Math.max(...c.counts)),hi=tk[tk.length-1],w=(W-l-r)/n,Y=v=>t+(1-v/hi)*(H-t-b),s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H});
+  for(const v of tk){s.append(sv('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:v?'var(--grid)':'var(--axis)'}));s.append(sv('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},short(v)))}
+  c.counts.forEach((v,i)=>{const h=Y(0)-Y(v),q=Math.min(4,h,w/3),x=l+i*w+1,z=Math.max(w-2,1);if(v)s.append(sv('path',{d:`M${x} ${Y(0)}V${Y(v)+q}Q${x} ${Y(v)} ${x+q} ${Y(v)}H${x+z-q}Q${x+z} ${Y(v)} ${x+z} ${Y(v)+q}V${Y(0)}Z`,fill:'var(--s1)'}));
+   const e=sv('rect',{x:l+i*w,y:t,width:w,height:H-t-b,fill:'transparent'});hover(e,`${full(c.edges[i],c.unit)} to ${full(c.edges[i+1],c.unit)}\n${full(v)} rows`);s.append(e)});
+  const k=Math.ceil(n/Math.max(2,Math.floor(W/90)));for(let i=0;i<=n;i+=k)s.append(sv('text',{x:l+i*w,y:H-22,'text-anchor':'middle'},short(c.edges[i],c.unit)));
+  s.append(sv('text',{x:l+(W-l-r)/2,y:H-4,'text-anchor':'middle'},c.xlabel));return s},
+ heatmap(c,W){const n=c.labels.length,l=Math.min(150,W*.3),q=Math.min(46,(W-l)/n),H=n*q+66,s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H});
+  c.labels.forEach((a,i)=>{s.append(sv('text',{x:l-8,y:i*q+q/2+4,'text-anchor':'end',class:'v'},cut(a,Math.floor(l/7.5))));
+   s.append(sv('text',{x:0,y:0,transform:`translate(${l+i*q+q/2+4} ${n*q+12}) rotate(-35)`,'text-anchor':'end'},cut(a,11)));
+   c.labels.forEach((b,j)=>{if(j>i)return;const v=c.matrix[i][j],p=v==null?0:Math.round(Math.abs(v)*100);
+    const e=sv('rect',{x:l+j*q+1,y:i*q+1,width:q-2,height:q-2,rx:3,style:`fill:color-mix(in oklab,var(--${v<0?'neg':'s1'}) ${p}%,var(--mid))`});hover(e,`${a} and ${b}\n${v==null?'n/a':v.toFixed(2)}`);s.append(e);
+    if(q>=34&&v!=null&&i!==j){const t=sv('text',{x:l+j*q+q/2,y:i*q+q/2+4,'text-anchor':'middle',style:`pointer-events:none;fill:${p>55?'#fff':'var(--ink)'}`},v.toFixed(1));s.append(t)}})});return s}};
+function table(cols,rows){return el('div',{class:'scroll',tabindex:0},el('table',{},el('thead',{},el('tr',{},cols.map(c=>T('th',String(c))))),el('tbody',{},rows.map(r=>el('tr',{},r.map(c=>T('td',c==null?'':String(c))))))))}
+function rowsOf(c){if(c.type==='bar')return[['','Value'],c.labels.map((l,i)=>[l,full(c.values[i],c.unit)])];
+ if(c.type==='hist')return[['From','To','Rows'],c.counts.map((v,i)=>[full(c.edges[i]),full(c.edges[i+1]),v])];
+ if(c.type==='heatmap')return[['',...c.labels],c.matrix.map((r,i)=>[c.labels[i],...r])];
+ return[['Period',...c.series.map(s=>s.name),...(c.band?['Low','High']:[])],c.x.map((x,i)=>[x,...c.series.map(s=>s.values[i]==null?'':full(s.values[i])),...(c.band?[full(c.band.lo[i]),full(c.band.hi[i])].map(v=>v==='n/a'?'':v):[])])]}
+const live=[];
+function chart(c){const box=el('div',{class:'chart'}),k=el('div',{class:'card'},T('h3',c.title),c.subtitle?T('p',c.subtitle,'sub'):null,box);
+ if(c.type==='line'&&c.series.length>1)k.append(el('div',{class:'legend'},c.series.map((s,i)=>el('span',{},el('i',{style:`border-color:${s.ref?'var(--ink2)':`var(--s${i+1})`};${s.ref?'border-top-style:dashed':''}`}),s.name))));
+ const[h,r]=rowsOf(c);k.append(el('details',{},el('summary',{},'Show as table'),table(h,r)));
+ live.push(()=>{const w=box.clientWidth;if(w>50&&draw[c.type])box.replaceChildren(draw[c.type](c,w))});return k}
+function section(t,...k){k=k.flat().filter(Boolean);if(k.length)app.append(el('h2',{},t),...k)}
+const list=(a,f)=>a&&a.length?el('ul',{class:'f'},a.map(x=>el('li',{dir:'auto'},f?f(x):x))):null;
+const kpis=k=>k.length?el('div',{class:'kpis'},k.map(x=>el('div',{title:full(x.value,x.unit)},T('span',x.label,'sub'),el('b',{},short(x.value,x.unit))))):null;
+if(D.index){app.append(el('h1',{},'Analysis overview'),T('p',[D.date,D.question].filter(Boolean).join(' · '),'sub'));
+ for(const p of D.index)app.append(el('div',{class:'card'},el('h3',{},el('a',{href:encodeURIComponent(p.name)+'.html'},p.title)),p.headline?T('p',p.headline):null,p.kpis.length?kpis(p.kpis):null))}
+else{const I=D.insights;
+ if(D.links.length)app.append(el('nav',{},el('a',{href:'index.html'},'Overview'),D.links.map(l=>el('a',{href:encodeURIComponent(l.file),'aria-current':l.name===D.name?'page':null},l.name.replaceAll('_',' ')))));
+ app.append(T('h1',D.title),T('p',[D.date,D.plan.file,D.question].filter(Boolean).join(' · '),'sub'));
+ if(I)app.append(T('p',I.headline,'headline'),T('p',I.summary));else app.append(el('p',{class:'note'},'Draft: this version holds automatic findings only. The written interpretation has not been added.'));
+ if(D.unverified.length&&I)app.append(el('div',{class:'note'},'Some numbers in the text could not be matched to the evidence:',list(D.unverified)));
+ const k=kpis(D.kpis);if(k)app.append(k);
+ const ev=ids=>ids&&ids.length?el('p',{class:'sub'},'Evidence: ',ids.flatMap((x,i)=>[i?', ':null,el('a',{href:'#'+encodeURIComponent(x)},x)])):null;
+ if(I){section('Key insights',el('div',{class:'card'},I.insights.map(x=>el('div',{class:'insight'},T('h3',x.title),T('p',x.text),x.so_what?T('p','What it means: '+x.so_what):null,x.confidence?T('p','Confidence: '+x.confidence,'sub'):null,ev(x.finding_ids)))));
+  if(I.recommendations?.length)section('Recommendations',el('ol',{class:'recs'},I.recommendations.map(x=>el('li',{},T('h3',x.action),x.why?T('p',x.why):null,x.expected_impact?T('p','Expected impact: '+x.expected_impact):null,x.risk?T('p','Risk: '+x.risk):null,ev(x.finding_ids)))))}
+ const S=[['descriptive','What happened'],['diagnostic','Why it happened'],['predictive','What may happen next'],['comparison','How the datasets compare'],['prescriptive','Options and their size']];
+ const known=new Set(S.map(x=>x[0])),st=(x,r)=>known.has(x.stage)?x.stage:known.has(r.stage)?r.stage:'descriptive';
+ for(const[s,t]of S){const f=D.results.flatMap(r=>r.findings.filter(x=>st(x,r)===s)),of=k=>D.results.filter(r=>st(r,r)===s).flatMap(r=>r[k]),c=of('charts'),n=of('caveats'),b=of('tables');
+  if(!f.length&&!c.length&&!b.length&&!n.length)continue;
+  section(t,f.length?el('ul',{class:'f'},f.map(x=>el('li',{id:encodeURIComponent(x.id),dir:'auto'},x.statement,x.caveat?T('span',' '+x.caveat,'sub'):null))):null,
+   c.length?el('div',{class:'grid'},c.map(chart)):null,n.length?el('div',{class:'note'},list(n)):null,
+   b.length?el('details',s==='prescriptive'?{open:''}:{},el('summary',{},`Tables (${b.length})`),b.map(x=>el('div',{},T('h3',x.title),table(x.columns,x.rows)))):null)}
+ if(D.cleaning){const C=D.cleaning;section('Data quality and cleaning',C.data.clean_rows!=null?el('p',{},`${full(C.data.raw_rows)} rows loaded, ${full(C.data.removed)} removed, ${full(C.data.clean_rows)} analysed. The original file was not changed.`):null,
+  C.findings.length?el('ul',{class:'f'},C.findings.map(x=>el('li',{id:encodeURIComponent(x.id),dir:'auto'},x.statement+' '+(x.caveat||'')))):null,list(C.caveats),C.tables.length?table(C.tables[0].columns,C.tables[0].rows):el('p',{class:'sub'},'No values needed cleaning.'))}
+ if(D.checks.length)section('Quality checks',el('div',{class:'scroll'},el('table',{},el('tbody',{},D.checks.map(c=>el('tr',{},el('td',{class:c.status},{pass:'✓ Pass',warn:'! Warning',fail:'✗ Fail'}[c.status]),T('td',c.check),T('td',c.detail)))))));
+ if(I)section('Limits and open questions',list([...(I.limitations||[]),...(I.next_questions||[])]))}
+const paint=()=>live.forEach(f=>f());paint();let tm;addEventListener('resize',()=>{clearTimeout(tm);tm=setTimeout(paint,120)});
+</script></body></html>
