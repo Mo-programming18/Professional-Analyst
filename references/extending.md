@@ -34,7 +34,8 @@ def run(ctx):
 - `ctx.df` cleaned data; `ctx.num(col)` as numbers; `ctx.target`, `ctx.time`, `ctx.dims`, `ctx.measures`; `ctx.agg(col)`; `ctx.cfg`; `ctx.profile`; `ctx.depth`.
 - `ctx.results[agent]["findings"]` and `["data"]`, only if `after` contains `"*"`.
 - `ctx.out["data"]` for values other agents may need.
-- Charts: `bar` (labels, values, unit, signed), `line` (x, series=[{name, values, ref}], band={lo, hi}, marks, unit; two series at most besides the dashed reference), `hist` (edges, counts, xlabel, unit), `heatmap` (labels, matrix from -1 to 1).
+- Charts: `bar` (labels, values, unit, signed), `line` (x, series=[{name, values, ref}], band={lo, hi}, marks, unit; two series at most besides the dashed reference), `hist` (edges, counts, xlabel, unit), `heatmap` (labels, matrix from -1 to 1), `matrix` (rows, cols, matrix, unit), `box` (labels, boxes=[[low, q1, median, q3, high, rows, unusual]], unit), `scatter` (x, y, xlabel, ylabel, unit, xunit; 600 points at most).
+- `ctx.title(col)` adds the SPSS label to a column name; `ctx.order(col)` gives the answer order from the file, or None.
 
 ## Rules that keep agents trustworthy
 - Every number in a statement goes in its evidence, because the insight check looks there.

@@ -8,7 +8,8 @@
 | `status RUN` | Progress in text. `RUN/progress.html` is the live page. |
 | `compare RUN [--datasets a,b] [--map a.col=b.col]` | Compare datasets after a run. |
 | `check RUN` | Test figures, dates, direction words and citations against the evidence. Exit code 2 means something needs fixing. |
-| `report RUN [--draft] [--no-dashboard]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. |
+| `report RUN [--draft] [--no-dashboard] [--no-points]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. `--no-points` keeps single rows out of the dashboard, which removes its histogram, box and scatter plots. |
+| `export RUN [--formats pdf,xlsx]` | Save the finished reports and dashboard as PDF and Excel. PDF needs Chrome, Edge or Chromium; `PA_BROWSER` can hold its path. |
 | `agents [RUN]` | List agents, including the run's custom ones. |
 
 ## Settings: `--set dataset.key=value` (`*` = every dataset)
@@ -22,6 +23,8 @@
 | `agg.COLUMN` | `sum`, `mean` | How a measure adds up. Check this for prices, rates and balances |
 | `type.COLUMN` | `number`, `text`, `date`, `boolean` | Correct a misread type |
 | `role.COLUMN` | `measure`, `category`, `binary`, `id`, `time`, `text` | Correct a misread role |
+| `level.COLUMN` | `nominal`, `ordinal`, `scale` | Correct a measurement level in an SPSS file |
+| `tests` | `a~b; a*b; a<>b` | Run only these tests: compare `a` between groups of `b`; cross-tabulate; compare two paired columns |
 | `dayfirst` | `true`, `false` | Read 03/04 as 3 April or March 4 |
 | `freq` | `D`, `W`, `M`, `Q`, `Y` | Period for trends and forecasts |
 | `horizon` | number | Periods to forecast. Shortened if history is too short |
@@ -32,13 +35,25 @@
 | `accept` | `col1,col2` | The user confirmed these columns are right: stop asking about them |
 | `merge.COLUMN` | `wrong>right;wrong2>right2` | Merge labels |
 
-Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `segmentation`.
+Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `segmentation`, `statistics`.
+
+## Statistics
+
+| Question | Test | Effect size |
+|---|---|---|
+| Measure between two groups | Welch t-test, or Mann-Whitney for ordered answers and small skewed groups | Hedges g, rank-biserial r |
+| Measure between three or more groups | Welch ANOVA, or Kruskal-Wallis; pairs with Holm correction | eta squared, epsilon squared |
+| Two categories | Chi-square, or Fisher for small 2x2 tables | Cramer's V |
+| Two paired columns | Paired t-test, or Wilcoxon | Cohen dz |
+| Two measures | Pearson and Spearman | the coefficient |
+
+Unless `tests` is set, p values are corrected for the number of tests (Benjamini-Hochberg) within each dataset; asked tests are corrected together in the same way. Not covered: survey weights, repeated measures with more than two columns, factor analysis, regression tables.
 
 ## Run folder
 
 ```
 RUN/plan.md, plan.json, status.json, progress.html
-RUN/<dataset>/profile.json, clean.csv, findings.md, insights.json, results/<agent>.json
+RUN/<dataset>/profile.json, clean.csv, clean_codes.sav (SPSS only), findings.md, insights.json, results/<agent>.json
 RUN/comparison/findings.md, insights.json
-RUN/reports/dashboard.html, *.html, *.md
+RUN/reports/dashboard.html, *.html, *.md; after export: *.pdf, analysis.xlsx
 ```
