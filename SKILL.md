@@ -26,7 +26,7 @@ Each table or sheet becomes its own dataset. Read the output: suggested target, 
 Ask only what changes the analysis and cannot be read from the data. Two or three questions, four at most, in one go (use AskUserQuestion if you have it), with a recommended answer based on the profile. Good candidates, in order:
 1. What decision or question is this for? Offer choices drawn from the actual columns.
 2. Is `<suggested target>` the measure that matters?
-3. Any `ASK` line that could change results, such as day/month order or merging a likely typo.
+3. Any `ASK` line that could change results: day/month order, a likely typo, or impossible values such as 999999, ages over 120 or an end date before its start. Put related ones in one question. If they are errors, use the `--set` shown next to the line; if they are right, use `--set <dataset>.accept=<column>`. Never decide this for the user.
 4. With several datasets: separate analyses only (the default), or a comparison too?
 
 Skip whatever the user already told you. If they said "just analyse it", use the suggested settings and go to the plan. Suggested means descriptive, diagnostic and prescriptive at standard depth; add predictive if they mention the future.

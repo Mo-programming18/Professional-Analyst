@@ -46,6 +46,13 @@ def make(d):
     k = 1200
     pd.DataFrame({"date": pd.date_range("2024-01-01", periods=k, freq="12h"), "team": r.choice(list("ABC"), k),
                   "load": r.normal(50, 9, k), "sales": r.normal(100, 15, k)}).to_csv(d / "noise.csv", index=False)
+    o = pd.DataFrame({"case_id": [f"K{i}" for i in range(400)], "start_date": pd.date_range("2024-01-01", periods=400), "city": r.choice(["Amman", "Irbid"], 400),
+                      "age": r.integers(18, 80, 400), "done_pct": r.integers(0, 101, 400), "quantity": r.integers(1, 9, 400), "cost": r.uniform(10, 90, 400).round(2)})
+    o["end_date"] = o.start_date + pd.to_timedelta(r.integers(0, 9, 400), "D")
+    truth["cost"] = o.cost[5:].sum()
+    o.loc[:4, "cost"], o.loc[10:11, "age"], o.loc[20:22, "done_pct"], o.loc[30:33, "quantity"], o.loc[40, "city"] = 999999, 212, 340, -1, "TBD"
+    o.loc[50:51, "end_date"] = pd.Timestamp("2023-01-01")
+    o.to_csv(d / "odd.csv", index=False)
     (d / "ragged.csv").write_text("a,b\n1,2\n3,4,5,6\n7,8\n")
     return truth
 
@@ -55,7 +62,13 @@ def main():
         tmp = Path(tmp)
         truth, run = make(tmp), tmp / "run"
         pa("profile", tmp, "--out", run)
-        pa("plan", run, "--goals", "diagnostic,predictive,prescriptive", "--set", "sales.horizon=3")
+        odd = lambda ds: {(x["kind"], x["columns"][0], x["count"]) for x in json.loads((run / ds / "profile.json").read_text(encoding="utf-8"))["suspicious"]}
+        want = {("placeholder", "cost", 5), ("age", "age", 2), ("percentage", "done_pct", 3), ("placeholder", "quantity", 4), ("placeholder", "city", 1),
+                ("date order", "start_date", 2)}
+        ok("Every impossible value is found", odd("odd") == want, odd("odd") ^ want)
+        ok("Clean data raises no suspicion", not any(odd(x) for x in ("sales", "branch", "test", "noise")))
+        pa("plan", run, "--goals", "diagnostic,predictive,prescriptive", "--set", "sales.horizon=3",
+           "--set", "odd.target=cost", "--set", "odd.blank.cost=999999", "--set", "odd.accept=quantity")
         ok("Unapproved plans do not run", "not approved" in pa("run", run, code=1))
         pa("run", run, "--approved")
         d = result(run, "sales", "descriptive")["data"]["totals"]["revenue"]
@@ -64,12 +77,16 @@ def main():
         ok("The planted cause is found", any(x.get("lead") == "North" and x["net_change"] < 0 for x in e), e[:2])
         ok("Its start date is found", any(x.get("start") == "2025-01" for x in e), [x.get("start") for x in e])
         ok("Formula parts are not called drivers", {"quantity", "unit_price"} <= set(result(run, "sales", "diagnostic")["data"].get("mechanical", {})))
+        c = result(run, "odd", "descriptive")["data"]["totals"]["cost"]["value"]
+        ok("Agreed placeholders leave the total", abs(c - truth["cost"]) < .01, c)
+        q = json.loads((run / "plan.json").read_text(encoding="utf-8"))["datasets"]["odd"]["questions"]
+        ok("Answered questions are dropped, open ones stay", not any(k.startswith(("cost:", "quantity:")) for k in q) and any(k.startswith("age:") for k in q), q)
         x = result(run, "test", "experiment")["findings"][0]["evidence"]
         ok("The experiment effect is found", x["clear"] and x["low"] < 1.5 < x["high"], x)
         ok("Noise gets no cause", not any("dimension" in f["evidence"] or "factor" in f["evidence"] for f in result(run, "noise", "diagnostic")["findings"]))
         a = result(run, "ragged", "descriptive")["data"]["totals"]["a"]
         ok("Ragged lines never shift columns", a["value"] == 8, a)
-        for ds in ("sales", "branch", "test", "noise", "ragged"):
+        for ds in ("sales", "branch", "test", "noise", "ragged", "odd"):
             q = result(run, ds, "quality")["data"]
             ok(f"Quality checks pass for {ds}", q["failed"] == 0, [c for c in q["checks"] if c["status"] == "fail"])
         good = {"headline": "Revenue fell because of North.", "summary": f"Revenue is {truth['revenue']:,.0f}.",

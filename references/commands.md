@@ -28,6 +28,8 @@
 | `missing` | `keep` (default), `drop`, `median` | `drop` removes rows without target or date |
 | `outliers` | `flag` (default), `cap`, `remove` | Extreme values are kept unless you choose otherwise |
 | `duplicates` | `auto` (default), `keep`, `drop` | `auto` drops exact copies only if the table has an ID column |
+| `blank.COLUMN` | `999999;-1`, `<0;>100`, `TBD` | Treat these values as missing, once the user agrees they are wrong |
+| `accept` | `col1,col2` | The user confirmed these columns are right: stop asking about them |
 | `merge.COLUMN` | `wrong>right;wrong2>right2` | Merge labels |
 
 Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `segmentation`.

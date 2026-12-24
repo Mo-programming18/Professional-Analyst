@@ -18,6 +18,7 @@ def run(ctx):
     for c, i in infos.items():
         did(f"Trimmed stray spaces in {c}", i["whitespace_fixed"])
         did(f"Read placeholders in {c} as missing", i["missing_tokens"])
+        did(f"Set values in {c} to missing as agreed", i.get("blanked", 0), opt.get("blank", {}).get(c, ""))
         did(f"Set unreadable values in {c} to missing", i["unparsed"], ", ".join(map(str, i["unparsed_examples"])))
         if i.get("date_order") in ("day-first", "month-first"):
             did(f"Read {c} as {i['date_order']} dates", df[c].notna().sum())
@@ -81,6 +82,10 @@ def run(ctx):
     df.to_pickle(ctx.dir / "clean.pkl")
     df.to_csv(ctx.dir / "clean.csv", index=False, encoding="utf-8-sig")
     ctx.out["data"] = {"raw_rows": raw_rows, "removed": removed, "clean_rows": len(df), "log": log, "outliers": flagged}
+    for x in impossible_values(df, ctx.cols):
+        if not set(x["columns"]) & set(opt.get("accept", [])):
+            ctx.finding(x["text"].split(". ")[0] + ". They are still included.", {"kind": x["kind"], "columns": x["columns"], "rows": x["count"], "share": x["share"]},
+                        "medium", "Not confirmed as errors, so nothing was changed.", "quality")
     if log:
         ctx.table("Cleaning log", ["Action", "Values", "Detail"], [[x["action"], x["count"], x["detail"]] for x in log])
     if out_mode == "flag":

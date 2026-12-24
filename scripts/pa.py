@@ -114,7 +114,8 @@ def show_profile(s, p):
     for x in p["notes"] + p["issues"]:
         print(f"  issue: {x}")
     for x in p["questions"]:
-        print(f"  ASK:   {x}")
+        fix = next((o["fix"] for o in p.get("suspicious", []) if o["text"] == x and o["fix"]), "")
+        print(f"  ASK:   {x}" + (f'  [if so: --set "{s}.{fix}"]' if fix else ""))
 
 # --------------------------------------------------------------------- plan
 
@@ -211,6 +212,15 @@ def plan_dataset(run, ds, st, agents):
             if not pairs:
                 die(f"{key}: write merges as wrong>right;wrong2>right2")
             cl.setdefault("merge", {})[column(p, tail, ds)] = {x.strip(): y.strip() for x, y in pairs}
+        elif head == "blank":
+            c = column(p, tail, ds)
+            try:
+                blank_values({"number": pd.Series([0.0]), "date": pd.Series(pd.to_datetime(["2020-01-01"]))}.get(p["columns"][c]["type"], pd.Series(["x"])), val)
+            except ValueError:
+                die(f"{key}: {val!r} does not fit a {p['columns'][c]['type']} column. Write values joined by ;, or <0 and >100")
+            cl.setdefault("blank", {})[c] = val
+        elif head == "accept":
+            cl["accept"] = [column(p, x.strip(), ds) for x in val.split(",") if x.strip()]
         elif head == "dayfirst":
             cl["dayfirst"] = val.lower() in ("1", "true", "yes")
         elif head in ("missing", "outliers", "duplicates"):
@@ -261,7 +271,8 @@ def plan_dataset(run, ds, st, agents):
         else:
             skip.append({"id": i, "why": why})
     return {**cfg, "file": Path(p["source"]["path"]).name, "table": p["source"].get("table"), "rows": p["rows"], "complexity": p["complexity"],
-            "agents": pick, "skipped": skip, "questions": [q for q in p["questions"] if not any(q.startswith(f"{c}: possible typos") for c in cl.get("merge", {}))], "issues": p["issues"]}
+            "agents": pick, "skipped": skip, "questions": [q for q in p["questions"] if not any(q.startswith(f"{c}: possible typos") for c in cl.get("merge", {}))
+                          and not any(q.startswith(f"{c}: ") for c in cl.get("accept", []))], "issues": p["issues"]}
 
 
 def size_pool(plan, run, agents):
@@ -295,7 +306,7 @@ def plan_text(plan, tasks, agents):
               f"- Dates: {d['time'] or 'none'}", f"- Breakdowns: {', '.join(d['dimensions']) or 'none'}"]
         c = d["cleaning"]
         L.append(f"- Cleaning: missing = {c.get('missing', 'keep')}, outliers = {c.get('outliers', 'flag')}, duplicates = {c.get('duplicates', 'auto')}"
-                 + "".join(f", {k} = {c[k]}" for k in ("types", "merge", "dayfirst") if k in c))
+                 + "".join(f", {k} = {c[k]}" for k in ("types", "merge", "blank", "accept", "dayfirst") if k in c))
         if d["exclude"]:
             L.append(f"- Left out: {', '.join(d['exclude'])}")
         L += ["", "| Agent | Kind | Why |", "|---|---|---|"]

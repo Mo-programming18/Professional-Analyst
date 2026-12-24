@@ -454,6 +454,92 @@ def near_duplicates(s, limit=80):
     return found[:10]
 
 
+SENTINELS = {float(s + "9" * k) for s in ("", "-") for k in range(3, 10)} | {-1.0, -9.0, -99.0}
+FILLERS = {"test", "testing", "tbd", "tba", "xxx", "xxxx", "asdf", "dummy", "placeholder", "to be determined"}
+START = {"start", "begin", "opened", "created", "order", "ordered", "hire", "hired", "birth", "born", "dob", "admission", "admitted",
+         "checkin", "signup", "joined", "from", "issued"}
+END = {"end", "ended", "finish", "finished", "closed", "delivered", "delivery", "shipped", "ship", "shipping", "termination", "terminated",
+       "discharge", "discharged", "checkout", "resolved", "completed", "cancelled", "death", "expiry", "expired"}
+
+
+def impossible_values(df, cols):
+    """Values that cannot be right, or that look like a code for 'unknown'. Nothing is changed:
+    each one becomes a question, because only the user knows (a -1 may be a return, 999 a real price)."""
+    out, n = [], len(df)
+    def add(kind, where, count, text, fix=""):
+        out.append({"kind": kind, "columns": where, "count": int(count), "share": count / max(n, 1), "text": text, "fix": fix})
+    for c, d in cols.items():
+        if c not in df:
+            continue
+        s, tk = df[c].dropna(), set(tokens(c))
+        if s.empty:
+            continue
+        if d["type"] == "number":
+            v, codes = np.sort(s.unique()), set()
+            for code in sorted(SENTINELS & {float(v[0]), float(v[-1])}):
+                rest = v[v != code]
+                k = int((s == code).sum())
+                if len(rest) < 3 or k > .5 * len(s):
+                    continue
+                # a code stands far away from every real value; running numbers and real prices do not
+                alone = rest.min() >= 0 if code < 0 else code > 3 * max(rest.max(), 1)
+                if alone:
+                    codes.add(code)
+                    add("placeholder", [c], k, f"{c}: {k} row(s) hold {lab(code)}, far from every other value. Is that a code for unknown?", f"blank.{c}={lab(code)}")
+            r = s[~s.isin(codes)]
+            is_pct = d.get("unit") == "%" or tk & {"pct", "percent", "percentage"}
+            open_ended = tk & {"growth", "change", "delta", "increase", "markup", "roi", "return", "variance", "margin", "vs", "target"}
+            if is_pct and not open_ended:
+                bad = int(((r > 100) | (r < 0)).sum())
+                if 0 < bad < .2 * len(r):
+                    add("percentage", [c], bad, f"{c}: {bad} percentage(s) lie outside 0 to 100. Are they errors?", f"blank.{c}=<0;>100")
+            elif "age" in tk and not tk & {"days", "months", "hours", "account", "group"}:
+                bad = int(((r > 120) | (r < 0)).sum())
+                if 0 < bad < .2 * len(r):
+                    add("age", [c], bad, f"{c}: {bad} age(s) lie below 0 or above 120. Are they errors?", f"blank.{c}=<0;>120")
+            elif tk & {"quantity", "qty", "units", "duration", "height", "weight", "count", "headcount", "tenure", "price"} and not tk & {"change", "delta", "diff", "net"}:
+                bad = int((r < 0).sum())
+                if 0 < bad < .2 * len(r):
+                    add("negative", [c], bad, f"{c}: {bad} value(s) are below zero. Are they returns or errors?", f"blank.{c}=<0")
+        elif d["type"] == "date":
+            u = np.sort(s.dt.normalize().unique())
+            for day in ("1899-12-30", "1899-12-31", "1900-01-01", "1970-01-01", "9999-12-31"):
+                t = pd.Timestamp(day)
+                k = int((s.dt.normalize() == t).sum())
+                rest = pd.DatetimeIndex(u[u != np.datetime64(t)])
+                if k and len(rest) >= 3 and k <= .5 * len(s) and min(abs((x - t).days) for x in (rest[0], rest[-1])) > 730:
+                    add("placeholder", [c], k, f"{c}: {k} row(s) are dated {day}, a common filler date. Should they count as unknown?", f"blank.{c}={day}")
+        elif d["type"] == "text" and d["role"] != "text":
+            hit = s[s.map(lambda x: str(x).casefold() in FILLERS)]
+            if 0 < len(hit) < .1 * len(s):
+                eg = sorted(set(map(str, hit)))
+                add("placeholder", [c], len(hit), f"{c}: {len(hit)} row(s) say {', '.join(map(repr, eg[:3]))}. Is that filler or test data?", f"blank.{c}={';'.join(eg)}")
+    dates = [c for c, d in cols.items() if d["type"] == "date" and c in df]
+    ends = [c for c in dates if set(tokens(c)) & END]
+    for a in [c for c in dates if set(tokens(c)) & START and c not in ends]:
+        for b in ends:
+            both = df[[a, b]].dropna()
+            bad = int((both[b].dt.normalize() < both[a].dt.normalize()).sum())
+            if 0 < bad < .2 * len(both):       # more than that means the pair was guessed wrongly
+                add("date order", [a, b], bad, f"{b}: {bad} date(s) come before {a} in the same row. Are they errors?")
+    return out
+
+
+def blank_values(s, rules):
+    """Sets values the user called wrong to missing. Rules: exact values, <0 or >100, joined by ';'."""
+    mask = pd.Series(False, index=s.index)
+    for r in [x.strip() for x in rules.split(";") if x.strip()]:
+        if pd.api.types.is_datetime64_any_dtype(s):
+            mask |= s.dt.normalize() == pd.Timestamp(r.lstrip("<>"))if r[0] not in "<>" else (s < pd.Timestamp(r[1:]) if r[0] == "<" else s > pd.Timestamp(r[1:]))
+        elif pd.api.types.is_numeric_dtype(s):
+            x = float(r.lstrip("<>"))
+            mask |= s < x if r[0] == "<" else s > x if r[0] == ">" else s == x
+        else:
+            mask |= s.eq(r).fillna(False).astype(bool)
+    mask = mask.fillna(False).astype(bool)
+    return s.where(~mask), int(mask.sum())
+
+
 def load_typed(src, cleaning=None):
     """Load one table from its source description and apply typing + user overrides."""
     cleaning = cleaning or {}
@@ -463,6 +549,8 @@ def load_typed(src, cleaning=None):
     cols, infos = {}, {}
     for c in df.columns:
         cols[c], infos[c] = type_column(df[c], c, types.get(c), cleaning.get("dayfirst"))
+        if c in cleaning.get("blank", {}):
+            cols[c], infos[c]["blanked"] = blank_values(cols[c], cleaning["blank"][c])
     return pd.DataFrame(cols, index=df.index), infos, notes
 
 
@@ -533,9 +621,11 @@ def profile_table(df, infos, notes, src):
         vc = df[c].value_counts()
         if n >= 100 and len(vc) > 20 and vc.iloc[0] > .2 * n:
             questions.append(f"{c}: {lab(vc.index[0])} alone holds {pct(vc.iloc[0] / n)} of rows. Is it a real one, or a placeholder such as walk-in or unknown?")
+    odd = impossible_values(df, cols)
+    questions += [x["text"] for x in odd]
     roles = lambda *r: [c for c, d in cols.items() if d["role"] in r]
     p = {"source": src, "rows": n, "columns": cols, "duplicates": dup, "notes": notes, "issues": issues,
-         "questions": questions, "ids": ids, "times": roles("time"), "measures": roles("measure"),
+         "questions": questions, "suspicious": odd, "ids": ids, "times": roles("time"), "measures": roles("measure"),
          "binaries": roles("binary"), "texts": roles("text"),
          "dimensions": [c for c in roles("category", "binary") if 2 <= cols[c]["unique"] <= 50],
          "entities": [c for c in roles("category", "id") if cols[c]["unique"] > 20
