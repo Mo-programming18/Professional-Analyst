@@ -17,7 +17,7 @@ except ImportError as e:
     sys.exit(f"Missing Python package: {e.name}. Install the requirements with: python -m pip install pandas numpy scipy openpyxl")
 from registry import dependencies, discover
 
-GOALS = ["descriptive", "diagnostic", "predictive", "prescriptive", "segmentation"]
+GOALS = ["descriptive", "diagnostic", "predictive", "prescriptive", "segmentation", "statistics"]
 DIMS = {"quick": 3, "standard": 6, "deep": 12}
 
 
@@ -248,6 +248,13 @@ def plan_dataset(run, ds, st, agents):
             if not val.isdigit() or int(val) < 1:
                 die(f"{key}: needs a whole number above zero")
             cfg["horizon"] = int(val)
+        elif head == "tests":
+            cfg["tests"] = []
+            for x in filter(None, (x.strip() for x in val.split(";"))):
+                m = re.match(r"^(.+?)\s*(~|\*|<>)\s*(.+)$", x)
+                if not m:
+                    die(f"{key}: write tests as score~group (compare groups), a*b (cross-tabulation) or before<>after (paired), joined by ;")
+                cfg["tests"].append([column(p, m[1].strip(), ds), m[2], column(p, m[3].strip(), ds)])
         elif head not in ("target", "time", "breakdowns", "exclude"):
             die(f"unknown setting {head!r}; see references/commands.md")
     p = profile_job(p["source"], cl, roles)     # always from the source, so removed settings really go away

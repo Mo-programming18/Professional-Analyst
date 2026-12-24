@@ -6,9 +6,9 @@
 <title>__TITLE__</title>
 <style>
 :root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--line:rgba(11,11,11,.1);
---s1:#257de0;--s2:#f47230;--neg:#ec4647;--mid:#efefef;--good:#006c10;--warn:#8a5a00;--bad:#b3261e}
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--neg:#ec4647;--mid:#efefef;--good:#006c10;--warn:#8a5a00;--bad:#b3261e}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;
---line:rgba(255,255,255,.1);--s1:#338ced;--s2:#e76624;--neg:#eb6263;--mid:#383838;--good:#53c556;--warn:#fbb315;--bad:#eb6263}}
+--line:rgba(255,255,255,.1);--s1:#338ced;--s2:#e76624;--s3:#00a888;--neg:#eb6263;--mid:#383838;--good:#53c556;--warn:#fbb315;--bad:#eb6263}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1040px;margin:0 auto;padding:32px 20px 80px}
@@ -34,12 +34,13 @@ th,td{text-align:start;padding:6px 14px 6px 0;border-bottom:1px solid var(--line
 .verdict{margin:16px 0;max-width:78ch}.verdict b{font-weight:600}.verdict ul{margin:.3em 0}
 .v-ready b{color:var(--good)}.v-caveats b{color:var(--warn)}.v-revise b{color:var(--bad)}
 [hidden]{display:none}
-@media print{body{background:#fff}main{max-width:none;padding:0}.card,.insight{break-inside:avoid}nav{display:none}}
+@media print{body{background:#fff}main{max-width:none;padding:0}.card,.insight{break-inside:avoid}nav,.astable{display:none}.chart svg{height:auto}.scroll,.tall{overflow:visible;max-height:none}h2,h3{break-after:avoid}tr{break-inside:avoid}.grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body><main id="app"></main><div id="tip" role="status"></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
+if(location.hash==='#print')addEventListener('error',()=>document.body.replaceChildren());  // a broken page prints blank, which the export rejects
 const D=JSON.parse(document.getElementById('data').textContent),app=document.getElementById('app'),tip=document.getElementById('tip');
 /*shared:start*/
 // All dataset text goes through textContent, so nothing in the data can run as code.
@@ -90,16 +91,38 @@ const draw={
    s.append(sv('text',{x:0,y:0,transform:`translate(${l+i*q+q/2+4} ${n*q+12}) rotate(-35)`,'text-anchor':'end'},cut(a,11)));
    c.labels.forEach((b,j)=>{if(j>i)return;const v=c.matrix[i][j],p=v==null?0:Math.round(Math.abs(v)*100);
     const e=sv('rect',{x:l+j*q+1,y:i*q+1,width:q-2,height:q-2,rx:3,style:`fill:color-mix(in oklab,var(--${v<0?'neg':'s1'}) ${p}%,var(--mid))`});hover(e,`${a} and ${b}\n${v==null?'n/a':v.toFixed(2)}`);s.append(e);
-    if(q>=34&&v!=null&&i!==j){const t=sv('text',{x:l+j*q+q/2,y:i*q+q/2+4,'text-anchor':'middle',style:`pointer-events:none;fill:${p>55?'#fff':'var(--ink)'}`},v.toFixed(1));s.append(t)}})});return s}};
+    if(q>=34&&v!=null&&i!==j){const t=sv('text',{x:l+j*q+q/2,y:i*q+q/2+4,'text-anchor':'middle',style:`pointer-events:none;fill:${p>55?'#fff':'var(--ink)'}`},v.toFixed(1));s.append(t)}})});return s},
+ matrix(c,W){const n=c.rows.length,m=c.cols.length,l=Math.min(180,W*.32,Math.max(...c.rows.map(a=>String(a).length))*7+12),w=(W-l)/m,q=32,H=n*q+30,s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H}),
+   all=c.matrix.flat().filter(v=>v!=null),hi=Math.max(...all,0),lo=Math.min(...all,0);
+  c.cols.forEach((b,j)=>s.append(sv('text',{x:l+j*w+w/2,y:16,'text-anchor':'middle'},cut(b,Math.max(3,Math.floor(w/7.5))))));
+  c.rows.forEach((a,i)=>{s.append(sv('text',{x:l-8,y:26+i*q+q/2+4,'text-anchor':'end',class:'v'},cut(a,Math.floor(l/7.3))));
+   c.cols.forEach((b,j)=>{const v=c.matrix[i][j],p=v==null?0:Math.round(8+92*(v-lo)/((hi-lo)||1)),e=sv('rect',{x:l+j*w+1,y:26+i*q+1,width:Math.max(1,w-2),height:q-2,rx:3,style:`fill:color-mix(in oklab,var(--s1) ${p}%,var(--mid))`});
+    hover(e,`${a} · ${b}\n${full(v,c.unit)}`);s.append(e);if(w>=44&&v!=null)s.append(sv('text',{x:l+j*w+w/2,y:26+i*q+q/2+4,'text-anchor':'middle',style:`pointer-events:none;fill:${p>55?'#fff':'var(--ink)'}`},short(v,c.unit)))})});return s},
+ box(c,W){const n=c.labels.length,row=38,lw=Math.min(W*.34,Math.max(...c.labels.map(l=>Math.min(String(l).length,28)))*7+10),tk=ticks(Math.min(...c.boxes.map(b=>b[0])),Math.max(...c.boxes.map(b=>b[4]))),lo=tk[0],hi=tk[tk.length-1],
+   X=v=>lw+(v-lo)/(hi-lo)*(W-lw-24),H=n*row+26,s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H}),gap=Math.ceil(tk.length/Math.max(2,Math.floor((W-lw)/62)));
+  tk.forEach((v,i)=>{s.append(sv('line',{x1:X(v),x2:X(v),y1:0,y2:n*row,stroke:'var(--grid)'}));if(i%gap===0)s.append(sv('text',{x:X(v),y:H-6,'text-anchor':'middle'},short(v,c.unit)))});
+  c.boxes.forEach((b,i)=>{const y=i*row+row/2,h=18;s.append(sv('text',{x:lw-8,y:y+4,'text-anchor':'end',class:'v'},cut(c.labels[i],Math.floor(lw/7))));
+   s.append(sv('line',{x1:X(b[0]),x2:X(b[4]),y1:y,y2:y,stroke:'var(--s1)','stroke-width':2}));for(const e of[b[0],b[4]])s.append(sv('line',{x1:X(e),x2:X(e),y1:y-5,y2:y+5,stroke:'var(--s1)','stroke-width':2}));
+   s.append(sv('rect',{x:X(b[1]),y:y-h/2,width:Math.max(2,X(b[3])-X(b[1])),height:h,rx:3,fill:'var(--s1)'}));s.append(sv('line',{x1:X(b[2]),x2:X(b[2]),y1:y-h/2,y2:y+h/2,stroke:'var(--surface)','stroke-width':3}));
+   const e=sv('rect',{x:0,y:i*row,width:W,height:row,fill:'transparent'});hover(e,`${c.labels[i]} (${full(b[5])} rows)\nMedian: ${full(b[2],c.unit)}\nMiddle half: ${full(b[1],c.unit)} to ${full(b[3],c.unit)}\nWhiskers: ${full(b[0],c.unit)} to ${full(b[4],c.unit)}\nUnusual values not drawn: ${full(b[6])}`);s.append(e)});return s},
+ scatter(c,W){const H=300,l=58,r=16,t=20,b=42,tx=ticks(Math.min(...c.x),Math.max(...c.x)),ty=ticks(Math.min(...c.y),Math.max(...c.y)),X=v=>l+(v-tx[0])/(tx[tx.length-1]-tx[0])*(W-l-r),Y=v=>t+(1-(v-ty[0])/(ty[ty.length-1]-ty[0]))*(H-t-b),
+   s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H}),gap=Math.ceil(tx.length/Math.max(2,Math.floor((W-l)/70)));
+  for(const v of ty){s.append(sv('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:'var(--grid)'}));s.append(sv('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},short(v,c.unit)))}
+  tx.forEach((v,i)=>{if(i%gap===0)s.append(sv('text',{x:X(v),y:H-b+18,'text-anchor':'middle'},short(v,c.xunit)))});
+  s.append(sv('text',{x:l+(W-l-r)/2,y:H-4,'text-anchor':'middle',class:'v'},c.xlabel));s.append(sv('text',{x:0,y:11,class:'v'},c.ylabel));
+  const many=c.x.length>250;c.x.forEach((v,i)=>{const e=sv('circle',{cx:X(v),cy:Y(c.y[i]),r:many?3:4,fill:'var(--s1)','fill-opacity':many?.35:.6});hover(e,`${c.xlabel}: ${full(v,c.xunit)}\n${c.ylabel}: ${full(c.y[i],c.unit)}`);e.removeAttribute('tabindex');s.append(e)});return s}};
 function table(cols,rows){return el('div',{class:'scroll',tabindex:0},el('table',{},el('thead',{},el('tr',{},cols.map(c=>T('th',String(c))))),el('tbody',{},rows.map(r=>el('tr',{},r.map(c=>T('td',c==null?'':String(c))))))))}
 function rowsOf(c){if(c.type==='bar')return[['','Value'],c.labels.map((l,i)=>[l,full(c.values[i],c.unit)])];
  if(c.type==='hist')return[['From','To','Rows'],c.counts.map((v,i)=>[full(c.edges[i]),full(c.edges[i+1]),v])];
+ if(c.type==='matrix')return[['',...c.cols],c.matrix.map((r,i)=>[c.rows[i],...r.map(v=>full(v,c.unit))])];
+ if(c.type==='box')return[['','Rows','Low','25%','Median','75%','High','Unusual'],c.boxes.map((b,i)=>[c.labels[i],full(b[5]),...b.slice(0,5).map(v=>full(v,c.unit)),b[6]])];
+ if(c.type==='scatter')return[[c.xlabel,c.ylabel],c.x.slice(0,200).map((v,i)=>[full(v,c.xunit),full(c.y[i],c.unit)])];
  if(c.type==='heatmap')return[['',...c.labels],c.matrix.map((r,i)=>[c.labels[i],...r])];
  return[['Period',...c.series.map(s=>s.name),...(c.band?['Low','High']:[])],c.x.map((x,i)=>[x,...c.series.map(s=>s.values[i]==null?'':full(s.values[i])),...(c.band?[full(c.band.lo[i]),full(c.band.hi[i])].map(v=>v==='n/a'?'':v):[])])]}
 const live=[];
 function chart(c){const box=el('div',{class:'chart'}),k=el('div',{class:'card'},T('h3',c.title),c.subtitle?T('p',c.subtitle,'sub'):null,box);
  if(c.type==='line'&&c.series.length>1)k.append(el('div',{class:'legend'},c.series.map((s,i)=>el('span',{},el('i',{style:`border-color:${s.ref?'var(--ink2)':`var(--s${i+1})`};${s.ref?'border-top-style:dashed':''}`}),s.name))));
- const[h,r]=rowsOf(c);k.append(el('details',{},el('summary',{},'Show as table'),table(h,r)));
+ const[h,r]=rowsOf(c);k.append(el('details',{class:'astable'},el('summary',{},'Show as table'),table(h,r)));
  live.push(()=>{const w=box.clientWidth;if(w>50&&draw[c.type])box.replaceChildren(draw[c.type](c,w))});return k}
 function section(t,...k){k=k.flat().filter(Boolean);if(k.length)app.append(el('h2',{},t),...k)}
 const list=(a,f)=>a&&a.length?el('ul',{class:'f'},a.map(x=>el('li',{dir:'auto'},f?f(x):x))):null;
@@ -127,8 +150,9 @@ else{const I=D.insights;
    c.length?el('div',{class:'grid'},c.map(chart)):null,n.length?el('div',{class:'note'},list(n)):null,
    b.length?el('details',s==='prescriptive'?{open:''}:{},el('summary',{},`Tables (${b.length})`),b.map(x=>el('div',{},T('h3',x.title),table(x.columns,x.rows)))):null)}
  if(D.cleaning){const C=D.cleaning;section('Data quality and cleaning',C.data.clean_rows!=null?el('p',{},`${full(C.data.raw_rows)} rows loaded, ${full(C.data.removed)} removed, ${full(C.data.clean_rows)} analysed. The original file was not changed.`):null,
-  C.findings.length?el('ul',{class:'f'},C.findings.map(x=>el('li',{id:encodeURIComponent(x.id),dir:'auto'},x.statement+' '+(x.caveat||'')))):null,list(C.caveats),C.tables.length?table(C.tables[0].columns,C.tables[0].rows):el('p',{class:'sub'},'No values needed cleaning.'))}
+  C.findings.length?el('ul',{class:'f'},C.findings.map(x=>el('li',{id:encodeURIComponent(x.id),dir:'auto'},x.statement+' '+(x.caveat||'')))):null,list(C.caveats),C.tables.length?C.tables.map(t=>el('details',t.rows.length<=12?{open:''}:{},el('summary',{},t.title),table(t.columns,t.rows))):el('p',{class:'sub'},'No values needed cleaning.'))}
  if(D.checks.length)section('Quality checks',el('div',{class:'scroll'},el('table',{},el('tbody',{},D.checks.map(c=>el('tr',{},el('td',{class:c.status},{pass:'✓ Pass',warn:'! Warning',fail:'✗ Fail'}[c.status]),T('td',c.check),T('td',c.detail)))))));
  if(I)section('Limits and open questions',list([...(I.limitations||[]),...(I.next_questions||[])]))}
+if(location.hash==='#print')document.querySelectorAll('details:not(.astable)').forEach(d=>d.open=true);
 const paint=()=>live.forEach(f=>f());paint();let tm;addEventListener('resize',()=>{clearTimeout(tm);tm=setTimeout(paint,120)});
 </script></body></html>
