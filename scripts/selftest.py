@@ -1,5 +1,5 @@
 """Runs the whole pipeline on generated data whose right answers are known.  python selftest.py"""
-import json, subprocess, sys, tempfile
+import json, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -104,6 +104,25 @@ def main():
         (run / "sales" / "insights.json").write_text(json.dumps(good))
         out = pa("check", run, code=2)
         ok("True numbers are accepted", "sales: all citations" in out, out)
+        def level(ds, **extra):
+            (run / ds / "insights.json").write_text(json.dumps({**good, "summary": "See below.", "insights": [{"title": "Rows", "text": "It was analysed.", "finding_ids": ["descriptive.1"]}], **extra}))
+        for ds in ("sales", "test", "noise", "odd"):
+            level(ds)
+        level("noise", review={"level": "revise", "notes": ["Wrong question"]})
+        (run / "branch" / "insights.json").write_text(json.dumps(bad))
+        out = pa("report", run, "--draft")
+        got = {ds: (re.search(rf"{ds}\.html.*\n  Verdict: (.*)", out) or ["", "none"])[1] for ds in ("sales", "test", "noise", "odd", "branch", "ragged")}
+        # sales is random around its planted drop, so an honest forecast cannot beat the last value: that is a caveat
+        want = {"sales": "Share with caveats", "test": "Ready to share", "noise": "Needs revision", "odd": "Share with caveats", "branch": "Needs revision", "ragged": "Needs revision"}
+        ok("Verdicts match what is known", got == want, out)
+        ok("The verdict gives its reason", "age(s) lie below 0" in out and "Reviewer: Wrong question" in out and "no better than repeating" in out, out)
+        plan = json.loads((run / "plan.json").read_text(encoding="utf-8"))
+        keep = json.dumps(plan)
+        plan["datasets"]["odd"]["target"] = "age"     # its question is still open
+        (run / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        out = pa("report", run, "--draft")
+        ok("An open question about the main measure blocks sharing", re.search(r"odd\.html.*\n  Verdict: Needs revision\n    - Answer first", out), out)
+        (run / "plan.json").write_text(keep, encoding="utf-8")
         with ThreadPoolExecutor(2) as ex:
             c, r = ex.submit(pa, "compare", run, "--datasets", "sales,branch"), ex.submit(pa, "report", run, "--draft")
             ok("Comparison finds the higher branch", "revenue is higher in branch" in c.result(), c.result()[:300])

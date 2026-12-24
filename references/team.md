@@ -12,9 +12,9 @@ Fill in the angle brackets. Give subagents paths, not pasted findings.
 
 ## Reviewer (one, after the insights exist)
 
-> Review `<run>/*/insights.json` against each folder's `findings.md`. You did not write them. Look for: claims stronger than the evidence, cause stated where there is only association, a simpler explanation (seasonality, a mix change, missing data, few rows), warnings that were left out, an important finding that was ignored, and recommendations that do not follow. Do not edit the files. Reply with a list: file, insight, problem, suggested wording. Say so if you find nothing.
+> Review `<run>/*/insights.json` against each folder's `findings.md`. You did not write them. Look for: claims stronger than the evidence, cause stated where there is only association, a simpler explanation (seasonality, a mix change, missing data, few rows), warnings that were left out, an important finding that was ignored, and recommendations that do not follow. Also ask: is the comparison fair, who is missing from the data, and were groups defined by the outcome itself? Do not edit the files. Reply with a list: file, insight, problem, suggested wording, and a level for each file: ready, caveats or revise. Say so if you find nothing.
 
-Apply the points you agree with and tell the user about any real disagreement.
+Apply the points you agree with and tell the user about any real disagreement. Record what stays open in that file as `"review": {"level": "caveats", "notes": ["..."]}`. It can lower the report's verdict but never raise it.
 
 ## Specialist (when domain judgement is needed)
 

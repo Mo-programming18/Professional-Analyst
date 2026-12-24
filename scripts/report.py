@@ -146,6 +146,54 @@ def check_one(run, ds):
     return ins, errors, warns
 
 
+LEVELS = {"ready": "Ready to share", "caveats": "Share with caveats", "revise": "Needs revision"}
+WARNINGS = {"Few rows removed": "Many rows were removed in cleaning", "Target is complete": "The main measure has gaps", "Enough rows": "There are few rows",
+            "Forecast beats the simplest method": "The forecast is no better than repeating the last value", "Forecast is plausible": "The forecast leaves the historical range"}
+
+
+def verdict(run, ds, plan, R, ins, errors, warns):
+    """One of three levels with its reasons. Code decides from evidence; a reviewer can lower it, never raise it."""
+    fix, note = [], []
+    if ds == "comparison":
+        names = [n for n in (R["comparison"]["tables"][0]["columns"][1:] if R["comparison"]["tables"] else []) if n in plan["datasets"]]
+        for n in names:
+            other = results_of(run, n)
+            v = verdict(run, n, plan, other, *check_one(run, n)) if other else {"level": "revise"}
+            if v["level"] != "ready":
+                (fix if v["level"] == "revise" else note).append(f"{n} is marked '{LEVELS[v['level']]}'; see its report")
+        note += R["comparison"]["caveats"]
+    else:
+        checks = R.get("quality", {}).get("data", {}).get("checks", [])
+        if not checks:
+            fix.append("The quality checks did not run")
+        fix += [f"Check failed: {c['check']} ({c['detail']})" for c in checks if c["status"] == "fail"]
+        note += [f"{WARNINGS.get(c['check'], c['check'])}: {c['detail']}" for c in checks if c["status"] == "warn"]
+        cfg, prof = plan["datasets"].get(ds, {}), run / ds / "profile.json"
+        odd = read_json(prof).get("suspicious", []) if prof.exists() else []
+        main = {x["text"] for x in odd if cfg.get("target") in x["columns"]}   # a few 999999s can be most of a total
+        for q in cfg.get("questions", []):
+            (fix if q in main else note).append(("Answer first, it changes the main measure: " if q in main else "Still unanswered: ") + q)
+        for f in R.get("diagnostic", {}).get("findings", []):
+            x = f["evidence"].get("relative")
+            if x is not None and f["evidence"].get("reliable", True) and abs(x) > .5:
+                note.append(f"The main measure changed by {100 * x:+.0f}%. Confirm that no records are missing or doubled")
+    if ins is None:
+        fix.append("The written interpretation is missing")
+    else:
+        fix += errors + [f"Wording not supported: {w}" for w in warns]
+        weak = {f["id"] for r in R.values() for f in r["findings"] if f["strength"] == "low"}
+        for x in ins.get("insights") or []:
+            ids = x.get("finding_ids") or []
+            if ids and all(i in weak for i in ids):
+                note.append(f"'{x.get('title', 'An insight')}' rests only on weak evidence")
+        rv = ins.get("review") or {}
+        notes = [rv["notes"]] if isinstance(rv.get("notes"), str) else rv.get("notes") or []
+        if rv.get("level") in ("caveats", "revise"):
+            (fix if rv["level"] == "revise" else note).extend(f"Reviewer: {x}" for x in notes or ["concerns were raised without details"])
+    level = "revise" if fix else "caveats" if note else "ready"
+    return {"level": level, "label": LEVELS[level], "fix": fix, "caveats": note}
+
+
 def targets(run):
     names = list(read_json(run / "plan.json")["datasets"])
     return names + (["comparison"] if (run / "comparison" / "results").exists() else [])
@@ -187,7 +235,8 @@ def cmd_report(a):
             continue
         order = ["descriptive", "timeseries", "explorer", "segmentation", "customer", "text", "diagnostic", "experiment", "forecaster", "modeler", "prescriptive"]
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
-        page = {"name": ds, "title": "Comparison" if ds == "comparison" else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
+        v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
+        page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
                 "plan": plan["datasets"].get(ds, {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [],
                 "kpis": R.get("descriptive", {}).get("data", {}).get("kpis", []),
                 "results": [{"agent": x, "stage": R[x].get("stage", x if x == "comparison" else "descriptive"), **{k: R[x][k] for k in ("findings", "tables", "charts", "caveats")}} for x in agents],
@@ -197,9 +246,10 @@ def cmd_report(a):
         (out / f"{ds}.html").write_text(tpl.replace("__TITLE__", title).replace("__DATA__", blob), encoding="utf-8")
         (out / f"{ds}.md").write_text(markdown(page), encoding="utf-8")
         index.append(page)
-        print(f"{out / (ds + '.html')}" + ("" if ins else "  (draft: no written insights)") + (f"  ({len(w)} number(s) not matched to evidence)" if w else ""))
+        print(f"{out / (ds + '.html')}" + ("" if ins else "  (draft: no written insights)") + (f"  ({len(w)} wording check(s) open)" if w else ""))
+        print(f"  Verdict: {v['label']}" + "".join(f"\n    - {x}" for x in v["fix"] + v["caveats"]))
     if len(index) > 1:
-        blob = json.dumps({"index": [{"name": p["name"], "title": p["title"], "headline": (p["insights"] or {}).get("headline", ""),
+        blob = json.dumps({"index": [{"name": p["name"], "verdict": p["verdict"], "title": p["title"], "headline": (p["insights"] or {}).get("headline", ""),
                                       "kpis": p["kpis"][:3]} for p in index], "date": time.strftime("%Y-%m-%d"), "question": plan["question"]},
                           ensure_ascii=False).replace("</", "<\\/")
         (out / "index.html").write_text(tpl.replace("__TITLE__", "Analysis overview").replace("__DATA__", blob), encoding="utf-8")
@@ -209,6 +259,8 @@ def cmd_report(a):
 def markdown(p):
     cell = lambda v: str(v).replace("|", "\\|").replace("\n", " ")
     L, i = [f"# {p['title']}", "", p["date"] + (f" | {p['question']}" if p["question"] else ""), ""], p["insights"]
+    v = p["verdict"]
+    L += [f"**Verdict: {v['label']}**", ""] + [f"- {x}" for x in v["fix"] + v["caveats"]] + ([""] if v["fix"] + v["caveats"] else [])
     if i:
         L += [f"**{i['headline']}**", "", i["summary"], "", "## Key insights", ""]
         for x in i["insights"]:

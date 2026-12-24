@@ -31,6 +31,8 @@ details{margin-top:8px}summary{cursor:pointer;color:var(--ink2);font-size:.9rem}
 th,td{text-align:start;padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}
 .note{border-inline-start:3px solid var(--s2);padding:8px 14px;background:var(--surface);margin:16px 0}
 .pass{color:var(--good)}.warn{color:var(--warn)}.fail{color:var(--bad)}
+.verdict{margin:16px 0;max-width:78ch}.verdict b{font-weight:600}.verdict ul{margin:.3em 0}
+.v-ready b{color:var(--good)}.v-caveats b{color:var(--warn)}.v-revise b{color:var(--bad)}
 [hidden]{display:none}
 @media print{body{background:#fff}main{max-width:none;padding:0}.card,.insight{break-inside:avoid}nav{display:none}}
 </style>
@@ -99,13 +101,16 @@ function chart(c){const box=el('div',{class:'chart'}),k=el('div',{class:'card'},
 function section(t,...k){k=k.flat().filter(Boolean);if(k.length)app.append(el('h2',{},t),...k)}
 const list=(a,f)=>a&&a.length?el('ul',{class:'f'},a.map(x=>el('li',{dir:'auto'},f?f(x):x))):null;
 const kpis=k=>k.length?el('div',{class:'kpis'},k.map(x=>el('div',{title:full(x.value,x.unit)},T('span',x.label,'sub'),el('b',{},short(x.value,x.unit))))):null;
+const verdict=(v,more)=>el('div',{class:'verdict v-'+v.level},el('b',{},({ready:'✓ ',caveats:'! ',revise:'✗ '})[v.level]+v.label),
+ more?el('span',{class:'sub'},{ready:' The figures, data quality and citations passed every automatic check.',caveats:' Do not share this without these points:',revise:' Fix these before sharing:'}[v.level]):null,
+ more?list([...v.fix,...v.caveats]):null,more?el('p',{class:'sub'},'Automatic checks cannot judge whether the right question was asked or why something happened.'):null);
 if(D.index){app.append(el('h1',{},'Analysis overview'),T('p',[D.date,D.question].filter(Boolean).join(' · '),'sub'));
- for(const p of D.index)app.append(el('div',{class:'card'},el('h3',{},el('a',{href:encodeURIComponent(p.name)+'.html'},p.title)),p.headline?T('p',p.headline):null,p.kpis.length?kpis(p.kpis):null))}
+ for(const p of D.index)app.append(el('div',{class:'card'},el('h3',{},el('a',{href:encodeURIComponent(p.name)+'.html'},p.title)),verdict(p.verdict),p.headline?T('p',p.headline):null,p.kpis.length?kpis(p.kpis):null))}
 else{const I=D.insights;
  if(D.links.length)app.append(el('nav',{},el('a',{href:'index.html'},'Overview'),D.links.map(l=>el('a',{href:encodeURIComponent(l.file),'aria-current':l.name===D.name?'page':null},l.name.replaceAll('_',' ')))));
  app.append(T('h1',D.title),T('p',[D.date,D.plan.file,D.question].filter(Boolean).join(' · '),'sub'));
  if(I)app.append(T('p',I.headline,'headline'),T('p',I.summary));else app.append(el('p',{class:'note'},'Draft: this version holds automatic findings only. The written interpretation has not been added.'));
- if(D.unverified.length&&I)app.append(el('div',{class:'note'},'Some numbers in the text could not be matched to the evidence:',list(D.unverified)));
+ app.append(verdict(D.verdict,true));
  const k=kpis(D.kpis);if(k)app.append(k);
  const ev=ids=>ids&&ids.length?el('p',{class:'sub'},'Evidence: ',ids.flatMap((x,i)=>[i?', ':null,el('a',{href:'#'+encodeURIComponent(x)},x)])):null;
  if(I){section('Key insights',el('div',{class:'card'},I.insights.map(x=>el('div',{class:'insight'},T('h3',x.title),T('p',x.text),x.so_what?T('p','What it means: '+x.so_what):null,x.confidence?T('p','Confidence: '+x.confidence,'sub'):null,ev(x.finding_ids)))));

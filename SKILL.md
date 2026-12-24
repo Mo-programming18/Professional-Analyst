@@ -68,10 +68,17 @@ PA report <run>
 ```
 `check` confirms that every insight cites a real finding and every number appears in the evidence. Fix each `ERROR`. For each `CHECK` line, compare the wording with the evidence and correct or reword it. It tests figures, month names and rise or fall wording, but not logic: read once more for order (from A to B), cause and emphasis. Also read any WARN or FAIL under quality checks in the findings. A FAIL means the figures do not add up: resolve it before presenting anything.
 
+`report` gives each report one verdict, shown at the top with its reasons:
+- **Ready to share**: every automatic check passed and nothing is open.
+- **Share with caveats**: no error was found, but the listed points must travel with the figures, such as an unanswered question about a secondary column.
+- **Needs revision**: something is wrong or missing, or a question about the main measure is still open. Fix it and build the report again; do not present it as finished.
+
+To clear a caveat, resolve its cause: ask the user the open question, then `plan` and `run` again. Do not reword it away.
+
 Reports land in `<run>/reports/`: one HTML and one Markdown file per dataset, plus `index.html` for several. Look at the HTML once if you have a browser.
 
 ### 7. Present
-Answer the user's question first, in plain words, with the two or three findings that matter, the main recommendation, and the biggest reason to be careful. Link the report. Then offer one sensible next step.
+Answer the user's question first, in plain words, with the two or three findings that matter, the main recommendation, and the biggest reason to be careful. State the verdict and any caveats. Link the report. Then offer one sensible next step.
 
 When the user raises a point about a report, discuss it and give your view first. Change the report only once they say to add it.
 
