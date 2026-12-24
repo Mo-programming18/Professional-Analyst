@@ -1,5 +1,5 @@
 """Runs the whole pipeline on generated data whose right answers are known.  python selftest.py"""
-import json, re, subprocess, sys, tempfile
+import json, math, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -58,7 +58,97 @@ def make(d):
     return truth
 
 
+def make_spss(d):
+    """A survey with labels, levels and missing codes whose right answers are known."""
+    import pyreadstat
+    r = np.random.default_rng(11)
+    n = 600
+    region, sex = r.integers(1, 4, n).astype(float), r.integers(1, 3, n).astype(float)
+    score = np.clip(r.integers(1, 6, n) + (region == 1) * r.integers(0, 3, n), 1, 5).astype(float)
+    df = pd.DataFrame({"score": score, "region": region, "sex": sex, "income": (2000 + 300 * (sex == 1) + r.normal(0, 400, n)).round(), "before": r.normal(50, 5, n)})
+    df["after"] = df["before"] + 2 + r.normal(0, 3, n)
+    df.loc[:19, "score"], df.loc[20:24, "score"], df.loc[0:4, "income"] = 99, 98, -9
+    kw = dict(file_label="Survey", column_labels={"score": "Overall satisfaction", "region": "المنطقة", "sex": "Gender"},
+              variable_value_labels={"score": {1: "Very bad", 2: "Bad", 3: "Neutral", 4: "Good", 5: "Very good", 98: "Don't know", 99: "Refused"},
+                                     "region": {1: "North", 2: "South", 3: "East"}, "sex": {1: "Male", 2: "Female"}})
+    keep = dict(missing_ranges={"score": [{"lo": 98, "hi": 99}], "income": [-9]},
+                variable_measure={"score": "ordinal", "region": "nominal", "sex": "nominal", "income": "scale", "before": "scale", "after": "scale"})
+    pyreadstat.write_sav(df, str(d / "survey.sav"), **kw, **keep)
+    pyreadstat.write_sav(df, str(d / "packed.zsav"), row_compress=True, **kw, **keep)
+    pyreadstat.write_por(df.rename(columns=str.upper), str(d / "old.por"), column_labels={"SCORE": "Overall satisfaction"})
+    return df
+
+
+def spss_tests(tmp):
+    from scipy import stats
+    import spss
+    src, run = tmp / "in", tmp / "run"
+    src.mkdir()
+    raw = make_spss(src)
+    before = {f.name: f.read_bytes() for f in src.iterdir()}
+    pa("profile", src, "--out", run)
+    P = {x: json.loads((run / x / "profile.json").read_text(encoding="utf-8")) for x in ("survey", "packed", "old")}
+    c = P["survey"]["columns"]
+    ok("SPSS labels and levels are read", c["score"]["label"] == "Overall satisfaction" and c["score"]["level"] == "ordinal" and c["region"]["label"] == "المنطقة", c["score"])
+    ok("SPSS missing codes are not counted as answers", c["score"]["missing"] == 25 and c["income"]["missing"] == 5 and sum(c["score"]["user_missing"].values()) == 25, c["score"])
+    ok("A .zsav file reads the same as a .sav file", P["packed"]["columns"] == c)
+    ok("A .por file is read", P["old"]["rows"] == 600 and "SCORE" in P["old"]["columns"], P["old"]["rows"])
+    pa("plan", run, "--set", "survey.tests=income~sex; region*sex; before<>after")
+    pa("run", run, "--approved")
+    ok("The original files never change", before == {f.name: f.read_bytes() for f in src.iterdir()})
+    codes, meta = spss.read(run / "survey" / "clean_codes.sav")
+    ok("The cleaned SPSS file keeps codes and metadata", not spss.same_meta(spss.read(src / "survey.sav")[1], meta) and set(codes["score"]) >= {98.0, 99.0}, meta["variables"]["score"])
+    T = {t["what"]: t for t in result(run, "survey", "inference")["data"]["tests"]}
+    good = raw[raw["income"] != -9]
+    a, b = good[good.sex == 1].income, good[good.sex == 2].income
+    ok("The t-test matches scipy", math.isclose(T["income by sex"]["p"], stats.ttest_ind(a, b, equal_var=False).pvalue, rel_tol=1e-9), T["income by sex"])
+    ok("The chi-square test matches scipy", math.isclose(T["region * sex"]["p"], stats.chi2_contingency(pd.crosstab(raw.region, raw.sex), correction=False).pvalue, rel_tol=1e-9))
+    ok("The paired test matches scipy", math.isclose(T["before <> after"]["p"], stats.ttest_rel(raw.after, raw.before).pvalue, rel_tol=1e-9))
+    f = next(t for t in result(run, "survey", "inference")["tables"] if t["title"].startswith("Frequencies: score"))
+    want = [int((raw.score == k).sum()) for k in range(1, 6)]
+    ok("Frequencies follow the SPSS order and are right", [r[1] for r in f["rows"][:5]] == want and f["rows"][0][0] == "Very bad", f["rows"])
+
+
+def export_tests(run):
+    """Uses the reports that main() has built."""
+    import export
+    import openpyxl
+    exe = export.browser()
+    pa("export", run, "--formats", "pdf,xlsx" if exe else "xlsx")
+    book = openpyxl.load_workbook(run / "reports" / "analysis.xlsx")
+    cells = [c for w in book for r in w.iter_rows() for c in r]
+    ok("The Excel file holds no formulas from the data", not any(c.data_type == "f" for c in cells))
+    want = result(run, "sales", "descriptive")["data"]["totals"]["revenue"]["value"]
+    s = next(w for w in book if w.title.startswith("sales dashboard"))
+    got = next(r[1].value for r in s.iter_rows() if str(r[0].value).startswith("revenue (total)"))
+    ok("Excel shows the same total as the analysis", math.isclose(got, want, rel_tol=1e-9), (got, want))
+    if exe:
+        pages = [p.with_suffix(".pdf") for p in (run / "reports").glob("*.html") if p.stem != "index"]
+        ok("Every report and the dashboard become a PDF", pages and all(p.exists() and p.stat().st_size > 5000 for p in pages), [p.name for p in pages if not p.exists()])
+    else:
+        print("SKIP  PDF export: no Chrome, Edge or Chromium found")
+
+
+def spss_part():
+    try:
+        import pyreadstat  # noqa: F401
+    except ImportError:
+        return print("SKIP  SPSS files: pyreadstat is not installed")
+    with tempfile.TemporaryDirectory() as tmp:
+        spss_tests(Path(tmp))
+
+
 def main():
+    with ThreadPoolExecutor(2) as ex:
+        jobs = [ex.submit(spss_part), ex.submit(main_part)]
+    for j in jobs:
+        if j.exception():
+            FAILED.append(f"{type(j.exception()).__name__}: {j.exception()}")
+    print("\n" + ("All tests passed" if not FAILED else f"{len(FAILED)} problem(s):\n- " + "\n- ".join(FAILED)))
+    sys.exit(bool(FAILED))
+
+
+def main_part():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         truth, run = make(tmp), tmp / "run"
@@ -139,8 +229,15 @@ def main():
         ok("Every dataset has a dashboard tab", set(sets) == {"sales", "branch", "test", "noise", "ragged", "odd"}, set(sets))
         ok("The dashboard is offline and holds no row IDs", "X17" not in html and "<script src" not in html and "/*CSS*/" not in html and "/*JS*/" not in html)
         ok("Reports are written", (run / "reports" / "sales.html").stat().st_size > 10_000 and (run / "reports" / "index.html").exists())
-    print("\n" + ("All tests passed" if not FAILED else f"{len(FAILED)} problem(s):\n- " + "\n- ".join(FAILED)))
-    sys.exit(bool(FAILED))
+        pa("report", run, "--draft")          # now with the comparison
+        load = lambda: json.loads((run / "reports" / "dashboard.html").read_text(encoding="utf-8").split('type="application/json">', 1)[1].split("</script>", 1)[0])
+        x = load()
+        ok("The dashboard compares datasets on what they share", x["cmp"] and len(x["cmp"]["sets"]) == 2 and "revenue" in [m["name"] for m in x["cmp"]["measures"]], x["cmp"])
+        ok("Single values can be shown but are never more than the limit", all(len(p["p"] or p["v"][0] or []) <= 4000 for q in x["sets"] if (p := q.get("points"))) and any("points" in q for q in x["sets"]))
+        export_tests(run)
+        pa("report", run, "--draft", "--no-points")
+        ok("Single values can be left out", not any("points" in q for q in load()["sets"]))
+        ok("Old exports are removed with the old figures", not (run / "reports" / "analysis.xlsx").exists())
 
 
 if __name__ == "__main__":
