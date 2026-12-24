@@ -23,7 +23,7 @@ def run(ctx):
         if i.get("date_order") in ("day-first", "month-first"):
             did(f"Read {c} as {i['date_order']} dates", df[c].notna().sum())
     for c, d in ctx.cols.items():
-        if d["role"] == "category" and d["type"] == "text" and c in df:
+        if d["role"] == "category" and d["type"] == "text" and c in df and not d.get("order"):
             var = spelling_groups(df[c])
             hit = df[c].isin(var)
             df[c] = df[c].map(lambda v: var.get(v, v), na_action="ignore")
@@ -78,16 +78,28 @@ def run(ctx):
                 df[c] = df[c].fillna(df[c].median())
                 did(f"Filled missing {c} with the median", k)
         ctx.caveat("Missing numbers were filled with medians, which affects totals and understates variation.")
+    kept = df.index
     df = df.reset_index(drop=True)
     df.to_pickle(ctx.dir / "clean.pkl")
     df.to_csv(ctx.dir / "clean.csv", index=False, encoding="utf-8-sig")
     ctx.out["data"] = {"raw_rows": raw_rows, "removed": removed, "clean_rows": len(df), "log": log, "outliers": flagged}
+    if log:
+        ctx.table("Cleaning log", ["Action", "Values", "Detail"], [[x["action"], x["count"], x["detail"]] for x in log])
+    if "spss" in ctx.profile["source"]:
+        codes, meta = spss.read(ctx.profile["source"]["path"], ctx.profile["source"].get("encoding"))
+        out = ctx.dir / "clean_codes.sav"
+        try:
+            spss.write(out, codes.loc[kept], meta)
+            back = spss.read(out)
+            lost = spss.same_meta(meta, back[1])
+            ctx.out["data"]["spss_copy"] = {"file": out.name, "rows": len(back[0]), "changed_metadata": lost}
+        except Exception as e:
+            ctx.out["data"]["spss_copy"] = {"file": out.name, "rows": 0, "changed_metadata": [], "error": f"{type(e).__name__}: {e}"}
+        ctx.table("Data dictionary (from SPSS)", ["Variable", "Label", "Level", "Value labels", "Missing values", "Format"], spss.dictionary(meta))
     for x in impossible_values(df, ctx.cols):
         if not set(x["columns"]) & set(opt.get("accept", [])):
             ctx.finding(x["text"].split(". ")[0] + ". They are still included.", {"kind": x["kind"], "columns": x["columns"], "rows": x["count"], "share": x["share"]},
                         "medium", "Not confirmed as errors, so nothing was changed.", "quality")
-    if log:
-        ctx.table("Cleaning log", ["Action", "Values", "Detail"], [[x["action"], x["count"], x["detail"]] for x in log])
     if out_mode == "flag":
         for c, f in flagged.items():
             s = f["share_of_total"]

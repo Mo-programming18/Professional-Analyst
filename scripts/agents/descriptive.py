@@ -75,6 +75,8 @@ def run(ctx):
                         None if big["count"].min() >= 30 else "Some groups have fewer than 30 rows.", "descriptive")
         col = "sum" if a == "sum" else "mean"
         h = g.head(12)
+        if ctx.order(d):
+            h = h.reindex([v for v in ctx.order(d) if v in h.index] + [v for v in h.index if v not in ctx.order(d)])
         vals, labels = list(h[col] * (100 if rate else 1)), list(h.index)
         if len(g) > 12 and a == "sum":
             vals.append(g["sum"].iloc[12:].sum())

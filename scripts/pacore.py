@@ -1,12 +1,14 @@
 """Shared foundation for ProfessionalAnalyst: loading, typing, profiling, time
 handling, and the Context object that every analysis agent receives."""
-import csv, io, json, math, re, sqlite3, difflib
+import csv, hashlib, io, json, math, re, sqlite3, difflib
 from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+import spss
 
 # ---------------------------------------------------------------- utilities
 
@@ -47,6 +49,11 @@ def write_json(path, obj):
 
 def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def file_hash(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def fmt(x, unit=""):
@@ -97,7 +104,7 @@ def bh_adjust(ps):
 # ------------------------------------------------------------------ loading
 
 SUPPORTED = {".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".json", ".jsonl",
-             ".ndjson", ".parquet", ".db", ".sqlite", ".sqlite3"}
+             ".ndjson", ".parquet", ".db", ".sqlite", ".sqlite3"} | spss.EXTS
 
 
 def _decode(path, encoding=None):
@@ -196,6 +203,10 @@ def load_tables(path, encoding=None, table=None):
         for name, rows in tables.items():
             if table is None or name == table:
                 out.append((name, pd.json_normalize(rows), list(notes)))
+    elif ext in spss.EXTS:
+        df, meta = spss.read(path, encoding)
+        df.attrs["spss"] = meta
+        out.append((path.stem, df, []))
     elif ext == ".parquet":
         try:
             out.append((path.stem, pd.read_parquet(path), []))
@@ -545,12 +556,25 @@ def load_typed(src, cleaning=None):
     cleaning = cleaning or {}
     tables = load_tables(src["path"], src.get("encoding"), src.get("table"))
     df, notes = tables[0][1], tables[0][2]
-    types = cleaning.get("types", {})
+    types, meta = cleaning.get("types", {}), df.attrs.pop("spss", None)
     cols, infos = {}, {}
     for c in df.columns:
-        cols[c], infos[c] = type_column(df[c], c, types.get(c), cleaning.get("dayfirst"))
+        if meta:
+            v = meta["variables"][c]
+            level = "scale" if types.get(c) == "number" else cleaning.get("levels", {}).get(c, v["level"])
+            col, kind, extra = spss.readable(df[c], v, level)
+            cols[c], infos[c] = type_column(col, c, types.get(c) or kind, cleaning.get("dayfirst"))
+            infos[c].update(extra)
+        else:
+            cols[c], infos[c] = type_column(df[c], c, types.get(c), cleaning.get("dayfirst"))
         if c in cleaning.get("blank", {}):
             cols[c], infos[c]["blanked"] = blank_values(cols[c], cleaning["blank"][c])
+    if meta:
+        src["spss"] = meta
+        w = [c for c, v in meta["variables"].items() if set(tokens(c)) & {"wt", "wgt", "weighting", "weightvar"} or
+             re.search(r"weighting|(sampl\w*|survey|design|post.?strat\w*) weight", v["label"], re.I)]
+        if w:
+            notes = notes + [f"{w[0]} looks like a survey weight. All results here are unweighted."]
     return pd.DataFrame(cols, index=df.index), infos, notes
 
 
@@ -558,11 +582,21 @@ def profile_table(df, infos, notes, src):
     n, cols, issues, questions = len(df), {}, [], []
     for c in df.columns:
         s, info = df[c], infos[c]
-        role = role_of(c, s, info, n)
+        role, hint = role_of(c, s, info, n), info.get("role")
+        if hint and role not in ("empty", "constant") and not (hint == "measure" and role in ("id", "binary")):
+            role = hint             # the SPSS measurement level, unless the column is clearly an ID or 0/1
         d = {"type": info["type"], "role": role, "missing": int(s.isna().sum()),
              "unique": int(s.nunique()), "unit": info.get("unit", "")}
         if role in ("measure", "binary"):
-            d["agg"] = agg_of(c, role, info)
+            d["agg"] = "mean" if "level" in info else agg_of(c, role, info)      # SPSS rows are usually cases, not amounts to add up
+        for k in ("label", "level", "order", "user_missing"):
+            if info.get(k):
+                d[k] = info[k]
+        if info.get("user_missing"):
+            issues.append(f"{c}: {sum(info['user_missing'].values())} value(s) count as missing, as defined in SPSS: "
+                          + ", ".join(f"{k}: {v}" for k, v in list(info["user_missing"].items())[:4]) + ".")
+        if info.get("unlabelled"):
+            questions.append(f"{c}: code(s) {', '.join(info['unlabelled'])} have no label in SPSS. Are they valid answers?")
         if info["type"] == "number":
             q = s.dropna()
             if len(q):
@@ -588,7 +622,7 @@ def profile_table(df, infos, notes, src):
                 issues.append(f"{c}: day-first and month-first dates are mixed; some may be misread.")
         else:
             d["top"] = [[str(k), int(v)] for k, v in s.value_counts().head(5).items()]
-        if role == "category" and info["type"] == "text":
+        if role == "category" and info["type"] == "text" and not info.get("labelled"):
             var = spelling_groups(s)
             if var:
                 d["case_variants"] = len(var)
@@ -786,6 +820,15 @@ class Context:
 
     def unit(self, col):
         return self.cols.get(col, {}).get("unit", "")
+
+    def title(self, col):
+        """Column name with its SPSS label, for tables and chart titles."""
+        t = self.cols.get(col, {}).get("label")
+        return f"{col} ({t if len(t) <= 60 else t[:59] + '…'})" if t and t != col else col
+
+    def order(self, col):
+        """Answer order defined in the file (SPSS codes), or None."""
+        return self.cols.get(col, {}).get("order")
 
     def num(self, col):
         return self.df[col].astype(float)

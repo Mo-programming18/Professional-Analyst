@@ -16,6 +16,15 @@ def run(ctx):
     c = R["cleaner"]["data"]
     with open(ctx.dir / "clean.csv", encoding="utf-8-sig", newline="") as fh:      # independent path: no pandas
         rows = list(csv.DictReader(fh))
+    src = ctx.profile["source"]
+    if src.get("sha256"):
+        here = Path(src["path"]).exists()
+        check("Original file unchanged", here and file_hash(src["path"]) == src["sha256"], "Same fingerprint (SHA-256) as when it was loaded" if here
+              else "The original file has been moved or deleted since it was loaded")
+    if "spss_copy" in c:
+        k = c["spss_copy"]
+        check("SPSS metadata kept", not k.get("error") and k["rows"] == len(rows) and not k["changed_metadata"], k.get("error") or
+              (f"Differs for {', '.join(k['changed_metadata'][:5])}" if k["changed_metadata"] else f"{k['file']} has the same labels, levels and missing-value rules"), True)
     check("Rows reconcile", c["raw_rows"] - c["removed"] == c["clean_rows"] == len(rows),
           f"{c['raw_rows']:,} loaded - {c['removed']:,} removed = {len(rows):,} analysed")
     check("Few rows removed", c["removed"] <= .1 * max(c["raw_rows"], 1), f"{pct(c['removed'] / max(c['raw_rows'], 1))} of rows removed", True)

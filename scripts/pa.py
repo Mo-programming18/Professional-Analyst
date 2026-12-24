@@ -58,9 +58,10 @@ def cmd_profile(a):
     run = Path(a.out)
     if (run / "plan.json").exists() or (run / "datasets.json").exists():
         die(f"{run} already holds a run; choose a new --out folder")
-    srcs, problems, used = [], [], set()
+    srcs, problems, used, digest_of = [], [], set(), {}
     for f in files:
         try:
+            digest_of[f] = file_hash(f)
             tabs = load_tables(f, a.encoding)
             if not any(len(df) for _, df, _ in tabs):
                 problems.append(f"{f.name}: no data rows")
@@ -73,8 +74,8 @@ def cmd_profile(a):
                     while s in used:
                         s, i = f"{base}_{i}", i + 1
                     used.add(s)
-                    srcs.append((s, {"path": str(f.resolve()), "table": name if f.suffix.lower() not in (".csv", ".tsv", ".txt", ".parquet") else None,
-                                     "encoding": a.encoding, "notes": []}))
+                    srcs.append((s, {"path": str(f.resolve()), "table": name if f.suffix.lower() not in (".csv", ".tsv", ".txt", ".parquet", ".sav", ".zsav", ".por") else None,
+                                     "encoding": a.encoding, "sha256": digest_of[f], "notes": []}))
         except Exception as e:
             problems.append(f"{f.name}: {e}")
     if not srcs:
@@ -109,6 +110,7 @@ def show_profile(s, p):
     for c, d in p["columns"].items():
         extra = f"{fmt(d['min'])} .. {fmt(d['max'])}, median {fmt(d['median'])}{d['unit'] and ' ' + d['unit']}" if d.get("median") is not None else \
             f"{str(d['min'])[:10]} .. {str(d['max'])[:10]}" if d["type"] == "date" else ", ".join(f"{k[:24]} ({v})" for k, v in d.get("top", [])[:4])
+        extra += f"  | {d['label'][:70]}" if d.get("label") else ""
         print(f"  {c[:28]:<28} {d['role']:<9} {d.get('agg', ''):<5} missing {d['missing']:<6} unique {d['unique']:<7} {extra}")
     print(f"Suggested: target={p['target']}  time={p['time']}  breakdowns={', '.join(p['dimensions'][:6]) or '-'}")
     for x in p["notes"] + p["issues"]:
@@ -207,6 +209,12 @@ def plan_dataset(run, ds, st, agents):
             if val not in ("measure", "category", "binary", "id", "time", "text"):
                 die(f"{key}: role must be measure, category, binary, id, time or text")
             roles[column(p, tail, ds)] = val
+        elif head == "level":
+            if val not in spss.LEVELS:
+                die(f"{key}: level must be nominal, ordinal or scale")
+            if "spss" not in p["source"]:
+                die(f"{key}: levels are for SPSS files; use role.{tail} here")
+            cl.setdefault("levels", {})[column(p, tail, ds)] = val
         elif head == "merge":
             pairs = [x.split(">", 1) for x in val.split(";") if ">" in x]
             if not pairs:
@@ -306,7 +314,7 @@ def plan_text(plan, tasks, agents):
               f"- Dates: {d['time'] or 'none'}", f"- Breakdowns: {', '.join(d['dimensions']) or 'none'}"]
         c = d["cleaning"]
         L.append(f"- Cleaning: missing = {c.get('missing', 'keep')}, outliers = {c.get('outliers', 'flag')}, duplicates = {c.get('duplicates', 'auto')}"
-                 + "".join(f", {k} = {c[k]}" for k in ("types", "merge", "blank", "accept", "dayfirst") if k in c))
+                 + "".join(f", {k} = {c[k]}" for k in ("types", "levels", "merge", "blank", "accept", "dayfirst") if k in c))
         if d["exclude"]:
             L.append(f"- Left out: {', '.join(d['exclude'])}")
         L += ["", "| Agent | Kind | Why |", "|---|---|---|"]
