@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crm import detect, kpis, link, records  # noqa: E402
+from crm import detect, kpis, link, quality, records  # noqa: E402
 from pacore import MISSED, infer_table, period_table, with_missed  # noqa: E402
 
 PA, FAILED = Path(__file__).with_name("pa.py"), []
@@ -243,7 +243,22 @@ def kpi_tests():
     ok("Without a currency there is no revenue figure", "currency" in why("actual_revenue"), why("actual_revenue"))
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests]
+def quality_tests():
+    F, _, _ = linked(FILES)
+    P, full, twins = quality.check(F, [])
+    got = {(x["section"], x["check"]): x["ids"] for x in P}
+    for k, v in {("leads", "Email has an invalid form"): ["004"], ("leads", "Phone has an invalid form"): ["004"], ("leads", "Email is Missed"): ["003"],
+                 ("opportunities", "Won without an amount"): ["D7"], ("quotations", "Valid-until is before the quotation date"): ["Q2"], ("sales", "Currency is Missed"): ["S5"]}.items():
+        ok(f"Found: {k[1]} in {k[0]}", got.get(k) == v, got.get(k))
+    ok("Several product rows are not a missing quantity", ("quotations", "Quantity is Missed") not in got, got.keys())
+    ok("An open task needs no completion date", ("activities", "Done is Missed") not in got, got.keys())
+    ok("Possible duplicates are listed", {"section": "leads", "same": "name", "ids": ["001", "003"]} in twins, twins)
+    F, _, _ = linked({"customers": "Customer ID|Customer Name|Customer Since|Email\nC1|A|2025-01-01|a@x.com\nC2|B|2025-01-02|b@x.com"})
+    P, full, twins = quality.check(F, [])
+    ok("A clean table raises nothing", not P and not twins and full[0]["share"] == 1, (P, twins))
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests]
 
 
 def main(only=()):
