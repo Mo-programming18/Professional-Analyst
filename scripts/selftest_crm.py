@@ -258,7 +258,65 @@ def quality_tests():
     ok("A clean table raises nothing", not P and not twins and full[0]["share"] == 1, (P, twins))
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests]
+def write(folder, files):
+    for name, text in files.items():
+        table(text).to_csv(folder / f"{name}.csv", index=False)
+
+
+def pipeline_tests():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        src, run = tmp / "in", tmp / "run"
+        src.mkdir()
+        write(src, FILES)
+        before = {f.name: f.read_bytes() for f in src.iterdir()}
+        ok("The mapping is shown when profiling", "CRM leads: id = Lead ID" in pa("profile", src, "--out", run))
+        pa("plan", run, "--goals", "descriptive", "--depth", "quick", "--set", f"*.crm.date={DAY}")
+        pa("run", run, "--approved")
+        out = pa("crm", run)
+        K = {(k["id"], k["currency"]): k for k in json.loads((run / "crm" / "kpis.json").read_text(encoding="utf-8"))}
+        ok("The whole pipeline gives the same revenue", K["actual_revenue", "JOD"]["value"] == 2500 and K["expected_revenue", "JOD"]["value"] == 1000, out[-600:])
+        ok("Source files never change", before == {f.name: f.read_bytes() for f in src.iterdir()})
+        R = json.loads((run / "crm" / "results" / "crm.json").read_text(encoding="utf-8"))
+        ok("Totals agree with the cleaned data", not R["data"]["errors"], R["data"]["errors"])
+        good = {"headline": "Win rate is 75.0%.", "summary": "Actual revenue is 2,500 JOD.", "insights": [{"title": "Win rate", "text": "Win rate is 75.0%.", "finding_ids": [next(f["id"] for f in R["findings"] if f["statement"].startswith("Win rate"))]}]}
+        (run / "crm" / "insights.json").write_text(json.dumps(good), encoding="utf-8")
+        ok("CRM insights are checked", "crm: all citations" in pa("check", run, code=2))
+        out = pa("report", run, "--draft")
+        ok("The CRM report has a verdict", re.search(r"crm\.html.*\n  Verdict: Share with caveats", out), out)
+        for f in ("crm.html", "crm.md"):
+            t = (run / "reports" / f).read_text(encoding="utf-8")
+            ok(f"{f} holds no contact details", not re.search(r"@x\.com|0791234|123 456", t) and "Not calculable" in t)
+        (src / "leads.csv").write_text("changed", encoding="utf-8")
+        ok("A changed source file stops the CRM step", "moved or changed" in pa("crm", run, code=1))
+
+
+def flat_tests():
+    """An Excel sheet by hand: numbers as IDs, two sections in one table, a section that fails."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        run = tmp / "run"
+        n = 12
+        pd.DataFrame({"Lead ID": range(1001, 1001 + n), "Lead Name": [f"P{i}" for i in range(n)], "Lead Status": ["Converted", "New", "Qualified"] * 4, "Lead Source": ["Web", None] * 6,
+                      "Phone": [962790000000 + i for i in range(n)], "Deal Name": [f"D{i}" if i % 3 == 0 else None for i in range(n)], "Deal Stage": ["Closed Won" if i % 3 == 0 else None for i in range(n)],
+                      "Deal Amount": [100.0 if i % 3 == 0 else None for i in range(n)]}).to_excel(tmp / "book.xlsx", index=False)
+        pa("profile", tmp / "book.xlsx", "--out", run)
+        pa("plan", run, "--goals", "descriptive", "--depth", "quick", "--set", "book.crm.currency=JOD", "--set", f"book.crm.date={DAY}")
+        pa("run", run, "--approved")
+        pa("crm", run)
+        K = {k["id"]: k for k in json.loads((run / "crm" / "kpis.json").read_text(encoding="utf-8"))}
+        ok("Leads do not become customers without evidence", K["total_leads"]["value"] == n and K["total_customers"]["value"] == 4 and K["average_deal"]["value"] == 100, {k: v["value"] for k, v in K.items()})
+        rec = pd.read_pickle(run / "crm" / "records" / "leads.pkl")
+        ok("Numbers from Excel keep their digits", rec["id"].iloc[0] == "1001" and rec["phone"].iloc[0] == "962790000000", rec.iloc[0].to_dict())
+        plan = json.loads((run / "plan.json").read_text(encoding="utf-8"))
+        plan["datasets"]["book"]["crm"]["sections"]["opportunities"]["fields"]["amount"] = "No such column"
+        (run / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        out = pa("crm", run)
+        ok("One failing section leaves the others", "Opportunities from book could not be read" in out and "Total leads" in out, out[-500:])
+        ok("A failed section needs revision", re.search(r"crm\.html.*\n  Verdict: Needs revision", pa("report", run, "--draft", "--no-dashboard")))
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, pipeline_tests, flat_tests]
 
 
 def main(only=()):

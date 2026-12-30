@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import selftest_crm
+
 PA, FAILED = Path(__file__).with_name("pa.py"), []
 
 
@@ -139,8 +141,8 @@ def spss_part():
 
 
 def main():
-    with ThreadPoolExecutor(2) as ex:
-        jobs = [ex.submit(spss_part), ex.submit(main_part)]
+    with ThreadPoolExecutor(3) as ex:
+        jobs = [ex.submit(spss_part), ex.submit(main_part), ex.submit(lambda: FAILED.extend(selftest_crm.main()))]
     for j in jobs:
         if j.exception():
             FAILED.append(f"{type(j.exception()).__name__}: {j.exception()}")

@@ -16,6 +16,7 @@ try:
 except ImportError as e:
     sys.exit(f"Missing Python package: {e.name}. Install the requirements with: python -m pip install pandas numpy scipy openpyxl")
 from registry import dependencies, discover
+from crm import detect
 
 GOALS = ["descriptive", "diagnostic", "predictive", "prescriptive", "segmentation", "statistics"]
 DIMS = {"quick": 3, "standard": 6, "deep": 12}
@@ -26,7 +27,7 @@ def die(msg):
 
 # ------------------------------------------------------------------ profile
 
-def profile_job(src, cleaning=None, roles=None):
+def profile_job(src, cleaning=None, roles=None, crm=None):
     df, infos, notes = load_typed(src, cleaning)
     p = profile_table(df, infos, notes + src.get("notes", []), src)
     if roles:
@@ -40,6 +41,9 @@ def profile_job(src, cleaning=None, roles=None):
         p["dimensions"] = [c for c in pick("category", "binary") if 2 <= C[c]["unique"] <= 50]
         p["entities"] = [c for c in pick("category", "id") if C[c]["unique"] > 20 and n / max(C[c]["unique"], 1) >= 1.3]
         p["target"], p["time"] = guess_target(p), (p["times"] or [None])[0]
+    name = src.get("table") or Path(src["path"]).stem
+    p["crm"] = detect.propose(name, df, p, crm or detect.parse({}, None), lambda: load_tables(src["path"], src.get("encoding"), src.get("table"))[0][1],
+                              {w for m in (cleaning or {}).get("merge", {}).values() for w in m})
     return to_jsonable(p)
 
 
@@ -68,7 +72,7 @@ def cmd_profile(a):
             for name, df, notes in tabs:
                 if len(df):
                     base = slug(f.stem if len(tabs) == 1 else f"{f.stem}_{name}")
-                    if base in ("custom_agents", "comparison"):
+                    if base in ("custom_agents", "comparison", "crm", "reports"):
                         base += "_data"
                     s, i = base, 2
                     while s in used:
@@ -118,6 +122,14 @@ def show_profile(s, p):
     for x in p["questions"]:
         fix = next((o["fix"] for o in p.get("suspicious", []) if o["text"] == x and o["fix"]), "")
         print(f"  ASK:   {x}" + (f'  [if so: --set "{s}.{fix}"]' if fix else ""))
+    print("\n".join(crm_lines(s, p["crm"])))
+
+
+def crm_lines(s, c):
+    """The recognised CRM sections, columns and open questions as text."""
+    L = [f"  CRM {sec}: " + ", ".join(f"{k} = {v}" for k, v in e["fields"].items()) for sec, e in c["sections"].items()]
+    L += [f"  CRM columns not used: {', '.join(c['unknown'])}"] if c["unknown"] else []
+    return L + [f"  ASK:   {q['text']}" + (f'  [set with: --set "{s}.{q["fix"]}"]' if q["fix"] else "") for q in c["questions"]]
 
 # --------------------------------------------------------------------- plan
 
@@ -199,6 +211,11 @@ def cmd_plan(a):
 def plan_dataset(run, ds, st, agents):
     p = read_json(run / ds / "profile.json")
     raw, cl, roles, cfg = st["set"].get(ds, {}), {}, {}, {"agg": {}}
+    try:
+        crm = detect.parse({k[4:]: v for k, v in raw.items() if k.startswith("crm.")}, lambda c: column(p, c, ds))
+    except ValueError as e:
+        die(f"{ds}.crm: {e}")
+    raw = {k: v for k, v in raw.items() if not k.startswith("crm.")}
     for key, val in raw.items():
         head, _, tail = key.partition(".")
         if head == "type":
@@ -257,10 +274,10 @@ def plan_dataset(run, ds, st, agents):
                 cfg["tests"].append([column(p, m[1].strip(), ds), m[2], column(p, m[3].strip(), ds)])
         elif head not in ("target", "time", "breakdowns", "exclude"):
             die(f"unknown setting {head!r}; see references/commands.md")
-    p = profile_job(p["source"], cl, roles)     # always from the source, so removed settings really go away
+    p = profile_job(p["source"], cl, roles, crm)     # always from the source, so removed settings really go away
     write_json(run / ds / "profile.json", p)
     cols = lambda v: [column(p, x.strip(), ds) for x in v.split(",") if x.strip()]
-    cfg.update(goals=st["goals"], depth=st["depth"], cleaning=cl, target=p["target"], time=p["time"], exclude=cols(raw.get("exclude", "")))
+    cfg.update(crm=p["crm"], goals=st["goals"], depth=st["depth"], cleaning=cl, target=p["target"], time=p["time"], exclude=cols(raw.get("exclude", "")))
     for k in ("target", "time"):
         if k in raw:
             cfg[k] = None if raw[k].lower() in ("", "none") else column(p, raw[k], ds)
@@ -328,6 +345,8 @@ def plan_text(plan, tasks, agents):
         L += [f"| {agents[x['id']].META['title']} (`{x['id']}`) | {agents[x['id']].META['tier']} | {x['why']} |" for x in d["agents"]]
         L += ["", "Not used: " + ("; ".join(f"{x['id']} ({x['why'].lower()})" for x in d["skipped"]) or "none"), ""]
         L += [f"- Question for you: {q}" for q in d["questions"]] + ([""] if d["questions"] else [])
+        if d["crm"]["sections"]:
+            L += [f"-{x[1:]}" for x in crm_lines(n, d["crm"])] + [""]
     t = plan["team"]
     L += [f"Scale: {tasks} agent tasks over {len(plan['datasets'])} dataset(s), up to {plan['workers']} at once.",
           f"Claude team: {t['dataset_analysts']} dataset analyst agent(s) and {t['reviewer']} reviewer." if t["dataset_analysts"] or t["reviewer"]
@@ -514,6 +533,28 @@ def cmd_compare(a):
     print("\n".join(L))
 
 
+def cmd_crm(a):
+    from crm import build
+    run = Path(a.run)
+    if not (run / "plan.json").exists():
+        die("there is no plan yet")
+    try:
+        jobs = build.grouping(read_json(run / "plan.json")["datasets"])
+        for name, sets in jobs.items():
+            out = build.build(run, name, sets)
+            L = [f"# Findings for {name}", ""] + [f"- [{f['id']}] ({f['strength']}) {f['statement']}" + (f" Caveat: {f['caveat']}" if f["caveat"] else "") for f in out["findings"]]
+            L += [f"- Error: {x}" for x in out["data"]["errors"]] + [f"- Note: {c}" for c in out["caveats"]]
+            for t in out["tables"]:
+                L += ["", f"{t['title']}:", " | ".join(map(str, t["columns"]))] + [" | ".join(map(str, r)) for r in t["rows"][:100]]
+            (run / name / "findings.md").write_text("\n".join(L), encoding="utf-8")
+            print("\n".join(L))
+            for q in out["data"]["questions"]:
+                if q["fix"]:
+                    print(f'ASK:   {q["text"]}  [set with: --set "{q["fix"]}"]')
+    except ValueError as e:
+        die(e)
+
+
 def cmd_agents(a):
     for i, m in discover(a.run).items():
         print(f"{i:<13} {m.META['tier']:<12} {m.META['stage']:<13} {m.META.get('does', '')}")
@@ -532,6 +573,7 @@ def main():
     p.add_argument("run"); p.add_argument("--approved", action="store_true"); p.add_argument("--workers", type=int); p.add_argument("--only")
     p = sub.add_parser("status", help="show progress"); p.add_argument("run")
     p = sub.add_parser("compare", help="compare datasets"); p.add_argument("run"); p.add_argument("--datasets"); p.add_argument("--map", action="append")
+    p = sub.add_parser("crm", help="link CRM tables and calculate CRM figures"); p.add_argument("run")
     p = sub.add_parser("check", help="verify written insights against the evidence"); p.add_argument("run")
     p = sub.add_parser("report", help="build the reports and the dashboard"); p.add_argument("run"); p.add_argument("--draft", action="store_true"); p.add_argument("--no-dashboard", action="store_true")
     p.add_argument("--no-points", action="store_true", help="leave single values out of the dashboard (no histogram, box or scatter plots)")

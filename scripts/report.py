@@ -155,7 +155,10 @@ WARNINGS = {"Few rows removed": "Many rows were removed in cleaning", "Target is
 def verdict(run, ds, plan, R, ins, errors, warns):
     """One of three levels with its reasons. Code decides from evidence; a reviewer can lower it, never raise it."""
     fix, note = [], []
-    if ds == "comparison":
+    if is_crm(ds):
+        fix += R["crm"]["data"]["errors"]
+        note += R["crm"]["data"]["open"]
+    elif ds == "comparison":
         names = [n for n in (R["comparison"]["tables"][0]["columns"][1:] if R["comparison"]["tables"] else []) if n in plan["datasets"]]
         for n in names:
             other = results_of(run, n)
@@ -195,8 +198,13 @@ def verdict(run, ds, plan, R, ins, errors, warns):
     return {"level": level, "label": LEVELS[level], "fix": fix, "caveats": note}
 
 
+def is_crm(ds):
+    return ds == "crm" or ds.startswith("crm-")
+
+
 def targets(run):
     names = list(read_json(run / "plan.json")["datasets"])
+    names += sorted(f.name for f in run.glob("crm*") if is_crm(f.name) and (f / "results" / "crm.json").exists())
     return names + (["comparison"] if (run / "comparison" / "results").exists() else [])
 
 
@@ -240,9 +248,9 @@ def cmd_report(a):
         order = ["descriptive", "timeseries", "explorer", "inference", "segmentation", "customer", "text", "diagnostic", "experiment", "forecaster", "modeler", "prescriptive"]
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
         v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
-        page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
-                "plan": plan["datasets"].get(ds, {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes),
-                "kpis": R.get("descriptive", {}).get("data", {}).get("kpis", []),
+        page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ("CRM report" + ds[3:].replace("-", ": ", 1)) if is_crm(ds) else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
+                "plan": plan["datasets"].get(ds, {"file": ", ".join(R["crm"]["data"]["files"])} if is_crm(ds) else {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes),
+                "kpis": R.get("crm" if is_crm(ds) else "descriptive", {}).get("data", {}).get("kpis", []),
                 "results": [{"agent": x, "stage": R[x].get("stage", x if x == "comparison" else "descriptive"), **{k: R[x][k] for k in ("findings", "tables", "charts", "caveats")}} for x in agents],
                 "shared": R.get("comparison", {}).get("data", {}).get("shared"), "cleaning": R.get("cleaner"), "checks": R.get("quality", {}).get("data", {}).get("checks", [])}
         blob = json.dumps(page, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\u0021--")
