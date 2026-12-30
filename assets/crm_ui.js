@@ -206,6 +206,105 @@ function insight(x, open) {
 }
 const topInsights = () => [{id: 'top', t: 'Most important insights', s: null, size: 'wide', node: () => { const r = D.insights.filter(x => x.top); return $('div', {class: 'card'}, T('h3', 'Most important insights'), D.written ? T('p', D.written.headline, 'headline') : null, r.length ? r.map(x => insight(x)) : T('p', 'No finding stands out in these data.', 'sub'), T('p', 'From all records. Filters do not change the insights. ', 'sub'), $('a', {href: link({p: 'insights', f: st.f})}, 'All insights')); }}];
 
+// ---- statistics and rankings: C.ranks says what these data can rank and does the ranking; this part shows it
+const K = C.ranks, FREQ = {W: 'week', M: 'month', Q: 'quarter', Y: 'year'}, LIMITS = [3, 5, 10, 20, 50];
+let rk = {m: '', by: '', least: 1, n: 5, show: 'both', v: '', vn: 5, vshow: 'both', names: [], base: 'all', cols: [], q: '', tn: 5, tshow: 'both'};
+const mname = m => m.name + (m.currency ? ` (${m.currency})` : ''), mval = (m, v) => v == null ? 'Not calculable' : kv({value: v, unit: m.unit, currency: m.currency}), dname = k => K.dims.find(d => d.key === k)?.title || k;
+const gname = (dim, v) => { const i = dim === 'customer' ? S.customers?.at.get(v) : null, n = i == null ? null : S.customers.c.name?.[i]; return n && n !== v ? `${n} (${v})` : v; };
+const choose = (name, opts, value, set) => $('label', {}, name, $('select', {'aria-label': name, onchange: e => { set(e.target.value); render(); }}, opts.map(([v, t]) => $('option', {value: v, selected: String(v) === String(value)}, t))));
+const SHOWN = [['both', 'Highest and lowest'], ['top', 'Highest only'], ['low', 'Lowest only']];
+function setting() {                                // the chosen measure, group and period, or the nearest that these data offer
+  const all = K.measures.filter(m => !st.f.sec || m.section === st.f.sec), can = all.filter(m => m.dims.length), pref = ['actual_revenue', 'win_rate', 'total_sales', 'lead_conversion'];
+  const m = all.find(m => m.key === rk.m) || pref.map(id => can.find(m => m.id === id)).find(Boolean) || can[0] || all[0]; if (!m) return null;
+  const by = m.dims.includes(rk.by) ? rk.by : (d => d.find(x => K.rank(m, x, scope).list.length > 1) || d[0])([...new Set(['owner', 'source', 'product', 'customer', ...m.dims])].filter(d => m.dims.includes(d) && K.sure(m, d))) || m.dims[0] || '', qs = Object.keys(K.periods[m.section] || {}), q = qs.includes(rk.q) ? rk.q : qs.includes('M') ? 'M' : qs[0] || '';
+  return {all, m, by, qs, q, sure: !by || K.sure(m, by)};
+}
+function rankHead() {
+  const s = setting(); if (!s) return null; const secs = [...new Set(s.all.map(m => m.section))];
+  return $('div', {class: 'card no-print'}, $('div', {class: 'bar'}, $('label', {}, 'Measure', $('select', {'aria-label': 'Measure', onchange: e => { rk.m = e.target.value; rk.names = []; render(); }}, secs.map(x => $('optgroup', {label: title(x)}, s.all.filter(m => m.section === x).map(m => $('option', {value: m.key, selected: m === s.m}, mname(m))))))),
+    s.by ? choose('Rank by', s.m.dims.map(d => [d, dname(d)]), s.by, v => { rk.by = v; rk.names = []; }) : null, choose('Fewest records per group', [1, 5, 10, 30, 100].map(n => [n, n === 1 ? 'Any number' : `${n} or more`]), rk.least, v => { rk.least = +v; })),
+    T('p', `${s.m.formula}.${s.m.low ? ' A low value is usually the better one here.' : ''} The filters above apply.`, 'note2'));
+}
+function grid(cols, rows, name, o = {}) {           // a table that sorts by any column. cell: text, or [value to sort by, text, function on click]
+  const box = $('div', {}), per = o.per || 25, val = c => Array.isArray(c) ? c[0] : c, txt = c => Array.isArray(c) ? c[1] : c; let by = -1, up = true, page = 0;
+  const show = () => {
+    const r = by < 0 ? rows : [...rows].sort((a, b) => { const x = val(a[by]), y = val(b[by]); return x == null ? y == null ? 0 : 1 : y == null ? -1 : (typeof x === 'string' ? x.localeCompare(y, undefined, {numeric: true}) : x - y) * (up ? 1 : -1); }), last = Math.ceil(r.length / per);
+    box.replaceChildren($('div', {class: 'scroll', tabindex: 0}, $('table', {}, $('thead', {}, $('tr', {}, cols.map((c, n) => $('th', {'aria-sort': by === n ? up ? 'ascending' : 'descending' : null}, $('button', {onclick: () => { up = by === n ? !up : typeof val(rows.find(r => val(r[n]) != null)?.[n]) === 'string' || c === 'Rank'; by = n; page = 0; show(); box.querySelectorAll('th button')[n].focus(); }}, c + (by === n ? up ? ' ▲' : ' ▼' : '')))))),
+      $('tbody', {}, r.slice(page * per, (page + 1) * per).map(x => $('tr', {}, x.map(c => Array.isArray(c) && c[2] ? $('td', {dir: 'auto'}, $('a', {href: c[2]}, c[1])) : td(String(txt(c))))))))),
+      last > 1 ? $('div', {class: 'bar no-print'}, $('button', {disabled: page === 0, onclick: () => { page--; show(); }}, 'Previous'), T('span', `${n0(page * per + 1)} to ${n0(Math.min(r.length, (page + 1) * per))} of ${n0(r.length)}`, 'sub'), $('button', {disabled: page >= last - 1, onclick: () => { page++; show(); }}, 'Next')) : '');
+  }; show(); const out = f => [cols, ...rows.map(r => r.map(f))];
+  return $('div', {class: 'card'}, T('h3', name), o.note ? T('p', o.note, 'sub') : null, box, $('div', {class: 'tools'}, $('button', {class: 'plain', 'aria-label': `Save ${name} as CSV`, onclick: () => csv(out(txt), name)}, 'CSV'), $('button', {class: 'plain', 'aria-label': `Save ${name} as Excel`, onclick: () => xlsx([[name, out(c => typeof val(c) === 'number' ? val(c) : txt(c))]], name)}, 'Excel')));
+}
+function ends(list, n, show, unit, what, sub, pick) { // charts of the highest and the lowest. Nothing is shown in both
+  const a = show === 'both' ? Math.min(n, Math.ceil(list.length / 2)) : n, b = show === 'both' ? Math.min(n, Math.floor(list.length / 2)) : n, hi = list.slice(0, a), lo = list.slice(-b).reverse(), out = [];
+  const one = (word, r) => { const next = word === 'Highest' ? list[r.length] : list[list.length - r.length - 1], tie = next && r.length && next.rank === r.at(-1).rank; return plot({type: 'bar', title: `${word} ${n0(r.length)}: ${what}`, subtitle: `${sub} ${n0(list.length)} ranked.${tie ? ' Others share the last value shown; see the table.' : ''}`, labels: r.map(x => `${x.rank}. ${x.name ?? x.label}${x.few ? ' *' : ''}`), values: r.map(x => x.value), max: list[0]?.value, unit, pick: i => pick(r[i])}); };
+  if (show !== 'low') out.push(one('Highest', hi)); if (show !== 'top' && (lo.length && b || show === 'low')) out.push(one('Lowest', lo));
+  return $('div', {class: 'cards'}, out.map(x => $('div', {class: 'w'}, x)));
+}
+const few = (m, x) => m.how !== 'count' && m.how !== 'sum' && x.n < FEW, part = (ttl, sub, ...k) => $('section', {}, $('h3', {class: 'part'}, ttl), sub ? T('p', sub, 'sub') : null, ...k), bar2 = (...k) => $('div', {class: 'bar no-print', style: 'margin:10px 0'}, ...k), note = t => T('p', t, 'note');
+const limit = (name, value, set) => choose(name, LIMITS.map(n => [n, n]), value, v => set(+v)), opens = (m, by, k) => link({p: 'records', f: st.f, d: {rk: [m.key, by, k]}});
+const unfair = s => `Not shown. ${dname(s.by)} is known for only ${(100 * C.known(s.m.section, s.by)).toFixed(0)}% of ${title(s.m.section).toLowerCase()}, so these rates would mislead. Choose another group or measure.`;
+const ranked = (s, sc = scope, rows, m = s.m) => { const r = K.rank(m, s.by, sc, rows, rk.least); r.list.forEach(x => { x.name = gname(s.by, x.label); x.few = few(m, x); }); return r; };
+const gap = (m, rows) => { const n = K.measure(m, scope, rows).left; return n ? `${plural(n, 'record')} left out of ${mname(m)}, because a needed value is ${MISSED}.` : ''; };
+function rankNotes(s, r) {
+  const g = dname(s.by).toLowerCase(), names = x => x.slice(0, 4).map(y => gname(s.by, y.label)).join(', ') + (x.length > 4 ? ` and ${n0(x.length - 4)} more` : '');
+  return [gap(s.m, scope.rows[s.m.section]), r.missed ? `${plural(r.missed, 'record')} not ranked, because the ${g} is ${MISSED}.` : '', r.none.length ? `Without a result, so not ranked: ${names(r.none)}.` : '', r.few.length ? `Under ${rk.least} records, so not ranked: ${names(r.few)}.` : '', r.several ? 'A record linked to several groups counts in each of them.' : '', r.list.some(x => x.few) ? `* rests on fewer than ${FEW} records, so its place may be chance.` : ''].filter(Boolean).join(' ');
+}
+function rankGroups() {
+  const s = setting(), ttl = 'Top and bottom rankings'; if (!s?.by) return part(ttl, '', note('These data have no column to group this measure by.')); if (!s.sure) return part(ttl, '', note(unfair(s)));
+  const r = ranked(s), L = r.list, m = s.m, adds = (m.how === 'count' || m.how === 'sum') && !r.several && L.every(x => x.value >= 0), total = L.reduce((a, x) => a + x.value, 0);
+  const controls = bar2(choose('Show groups', SHOWN, rk.show, v => { rk.show = v; }), limit('How many groups', rk.n, v => { rk.n = v; }));
+  if (!L.length) return part(ttl, '', controls, note(`No ${dname(s.by).toLowerCase()} can be ranked with these filters. ${rankNotes(s, r)}`));
+  return part(ttl, rankNotes(s, r), controls, ends(L, rk.n, rk.show, m.unit, `${mname(m)} by ${dname(s.by).toLowerCase()}`, 'Select a bar to see its records.', x => drill({rk: [m.key, s.by, x.label]})),
+    grid(['Rank', dname(s.by), mname(m), 'Records', ...(adds && total ? ['Share of ranked total'] : [])], L.map(x => [x.rank, [x.name, x.name, opens(m, s.by, x.label)], [x.value, mval(m, x.value) + (x.few ? ' *' : '')], [x.n, n0(x.n)], ...(adds && total ? [[100 * x.value / total, `${(100 * x.value / total).toFixed(1)}%`]] : [])]), `Full ranking: ${mname(m)} by ${dname(s.by).toLowerCase()}`, {note: 'Select a column heading to sort. Equal values share a rank.', per: 10}));
+}
+function rankValues() {
+  const ttl = 'Highest and lowest values', V = K.values.filter(v => !st.f.sec || v.section === st.f.sec), v = V.find(x => x.key === rk.v) || V.find(x => x.kind === 'amount' && x.section === 'sales') || V.find(x => x.kind === 'amount') || V[0]; if (!v) return part(ttl, '', note('These data hold no amounts or other numbers to rank.'));
+  const s = v.section, c = S[s].c, k = v.kind === 'percent' ? 100 : 1, rows = scope.rows[s], base = rows.filter(i => !v.only || c.status[i] === v.only), own = S[s].fields.find(x => x.f === v.field)?.label || v.name, nm = mname({...v, name: own}), lost = base.filter(i => c[v.field][i] == null).length, bare = v.currency ? base.filter(i => c[v.field][i] != null && c[v.field + '_cur'][i] == null).length : 0;
+  const L = K.order(K.usable(v, rows).map(i => ({i, label: S[s].key[i], name: c.name?.[i] ? `${c.name[i]} (${S[s].key[i]})` : S[s].key[i], value: k * c[v.field][i]}))), at = L.map(x => x.value), mid = at.length ? at.length % 2 ? at[(at.length - 1) / 2] : (at[at.length / 2 - 1] + at[at.length / 2]) / 2 : null;
+  const controls = bar2(choose('Value', V.map(x => [x.key, `${title(x.section)}: ${mname({...x, name: S[x.section].fields.find(y => y.f === x.field)?.label || x.name})}`]), v.key, x => { rk.v = x; }), choose('Show values', SHOWN, rk.vshow, x => { rk.vshow = x; }), limit('How many values', rk.vn, x => { rk.vn = x; }));
+  const why = [v.only ? `Only ${v.only} ${title(s).toLowerCase()} count.` : s === 'sales' ? `Every sale counts, because the status is ${MISSED} or not understood.` : '', lost ? `${plural(lost, 'record')} left out, because the value is ${MISSED}.` : '', bare ? `${plural(bare, 'record')} left out, because the currency is ${MISSED}.` : ''].filter(Boolean).join(' ');
+  if (!L.length) return part(ttl, why, controls, note('No record has this value with these filters.'));
+  const cs = colsOf(s).filter(x => ['status_text', 'owner', 'type', S[s].date].includes(x.f));
+  return part(ttl, `Single records of ${title(s).toLowerCase()}. ${why}`, controls, $('div', {class: 'card'}, kpis([['Highest', at[0]], ['Lowest', at.at(-1)], ['Average', at.reduce((a, b) => a + b, 0) / at.length], ['Median', mid]].map(([l, x]) => ({label: l + (v.currency ? ` (${v.currency})` : ''), value: x, unit: v.unit})).concat({label: 'Records', value: at.length, unit: ''}))),
+    ends(L, rk.vn, rk.vshow, v.unit, nm, 'Select a bar to open its record.', x => record(s, x.label)), grid(['Rank', first(S[s].one), nm, ...cs.map(x => x.label)], L.map(x => [x.rank, [x.name, x.name, link({p: 'records', f: st.f, r: [s, x.label]})], [x.value, mval(v, x.value)], ...cs.map(y => [y.kind === 'date' ? c[y.f][x.i] : cell(s, y.f, x.i), cell(s, y.f, x.i)])]), `All values: ${title(s)}, ${nm}`, {per: 10}));
+}
+function rankCompare() {
+  const s = setting(), ttl = 'Performance comparison'; if (!s?.by) return part(ttl, '', note('These data have no column to compare this measure by.')); if (!s.sure) return part(ttl, '', note(unfair(s)));
+  const r = ranked(s), L = r.list, m = s.m, sums = m.how === 'count' || m.how === 'sum', whole = sums ? (L.length ? L.reduce((a, x) => a + x.value, 0) / L.length : null) : K.measure(m, scope, scope.rows[m.section]).value;
+  const chosen = L.filter(x => rk.names.includes(x.label)), G = chosen.length ? chosen : L.slice(0, 5), way = [['all', sums ? 'Average of all groups' : 'All records together'], ['best', 'Highest group'], ...L.map(x => ['g:' + x.label, x.name])], to = way.find(x => x[0] === rk.base) || way[0], ref = to[0] === 'all' ? whole : to[0] === 'best' ? L[0]?.value : L.find(x => 'g:' + x.label === to[0]).value;
+  const byName = new Map(L.map(x => [x.name, x.label])), controls = bar2(picker('Compare groups', L.map(x => x.name), G.map(x => x.name), v => { rk.names = v.map(n => byName.get(n)); render(); }), choose('Against', way, to[0], v => { rk.base = v; }));
+  if (L.length < 2) return part(ttl, '', note(`At least two groups with a result are needed. ${rankNotes(s, r)}`));
+  const pct = m.unit === '%', D2 = G.map(x => ({...x, d: x.value - ref})), sign = d => (d > 0 ? '+' : '') + (pct ? `${d.toFixed(1)} points` : full(d));
+  const same = K.measures.filter(x => x.dims.includes(s.by) && (!st.f.sec || x.section === st.f.sec)), cols = same.filter(x => rk.cols.length ? rk.cols.includes(x.key) : ['total_leads', 'lead_conversion', 'win_rate', 'total_sales', 'actual_revenue', 'average_sale', 'follow_up_rate', 'overdue'].includes(x.id)), use = cols.length ? cols : same.slice(0, 6), names = new Map(same.map(x => [mname(x), x.key]));
+  const score = use.map(x => K.sure(x, s.by) ? new Map(ranked(s, scope, scope.rows[x.section], x).list.map(y => [y.label, y])) : null), hidden = use.filter((_, i) => !score[i]);
+  return part(ttl, `${mname(m)} by ${dname(s.by).toLowerCase()}, against ${to[0] === 'all' ? sums ? 'the average of all groups' : 'all records together' : to[0] === 'best' ? `the highest group, ${L[0]?.name}` : to[1]}: ${mval(m, ref)}. A difference does not show its cause.`, controls,
+    $('div', {class: 'cards'}, $('div', {class: 'w'}, plot({type: 'bar', signed: true, title: `Difference: ${mname(m)}`, subtitle: `${pct ? 'In percentage points. ' : ''}Above or below ${mval(m, ref)}.`, labels: D2.map(x => x.name + (x.few ? ' *' : '')), values: D2.map(x => x.d), unit: '', pick: i => drill({rk: [m.key, s.by, D2[i].label]})})),
+      $('div', {class: 'w'}, grid([dname(s.by), 'Rank', mname(m), 'Difference', ...(pct ? [] : ['Relative'])], D2.map(x => [[x.name, x.name, opens(m, s.by, x.label)], x.rank, [x.value, mval(m, x.value) + (x.few ? ' *' : '')], [x.d, sign(x.d)], ...(pct ? [] : [[ref ? 100 * x.d / Math.abs(ref) : null, ref ? `${x.d > 0 ? '+' : ''}${(100 * x.d / Math.abs(ref)).toFixed(0)}%` : '-']])]), 'Comparison', {note: 'Select a column heading to sort.'}))),
+    bar2(picker('Scorecard figures', [...names.keys()], use.map(mname), v => { rk.cols = v.map(n => names.get(n)); render(); })),
+    grid([dname(s.by), ...use.filter((_, i) => score[i]).map(mname)], G.map(x => [x.name, ...use.flatMap((y, i) => { if (!score[i]) return []; const z = score[i].get(x.label); return [z ? [z.value, `${mval(y, z.value)} (#${z.rank})${z.few ? ' *' : ''}`] : [null, 'Not calculable']]; })]), 'Scorecard', {note: `The rank among all groups is in brackets; #1 is the highest value, which is not always the best.${G.some(x => use.some((_, i) => score[i]?.get(x.label)?.few)) ? ` * rests on fewer than ${FEW} records.` : ''}${hidden.length ? ` Not shown, because the group is known for too few records: ${hidden.map(mname).join(', ')}.` : ''}`}));
+}
+function rankTime() {
+  const s = setting(), ttl = 'Rankings over time'; if (!s?.q) return part(ttl, '', note(s ? `${title(s.m.section)} have no dates with two complete periods.` : 'Nothing can be ranked over time.'));
+  const m = s.m, sec = m.section, w = FREQ[s.q], ps = K.spans(sec, s.q, st.f), all = K.overTime(m, ps, scope), have = all.filter(x => x.value != null), gone = all.filter(x => x.value == null), when = p => p.split('/')[0], field = S[sec].fields.find(x => x.f === S[sec].date)?.label ?? S[sec].date;
+  const controls = bar2(choose('Period', s.qs.map(q => [q, first(FREQ[q]) + 's']), s.q, v => { rk.q = v; }), choose('Show periods', SHOWN, rk.tshow, v => { rk.tshow = v; }), limit('How many periods', rk.tn, v => { rk.tn = v; }));
+  const lost = gap(m, ps.flatMap(p => K.inside(sec, p, scope))), why = `Complete ${w}s only, by ${field}.${lost ? ' ' + lost : ''}${m.how !== 'count' && m.how !== 'sum' || ['won', 'lost', 'accepted', 'rejected'].includes(m.id) ? ` Records of the newest ${w}s have had less time to reach a result.` : ''}${gone.length ? ` Without a result, so not ranked: ${gone.slice(0, 6).map(x => when(x.label)).join(', ')}${gone.length > 6 ? ` and ${gone.length - 6} more` : ''}.` : ''}`;
+  if (!have.length) return part(ttl, why, controls, note(`No complete ${w} in the chosen dates has a result.`));
+  const to = x => ({rp: [m.key, s.q, x.label]}), R0 = K.order(have.map(x => ({...x, name: when(x.label), few: few(m, x)}))), place = new Map(R0.map(x => [x.label, x]));
+  const out = [ends(R0, rk.tn, rk.tshow, m.unit, `${mname(m)} by ${w}`, `Select a bar to see its records.${R0.some(x => x.few) ? ` * under ${FEW} records.` : ''}`, x => drill(to(x))),
+    $('div', {class: 'cards', style: 'margin:14px 0'}, $('div', {class: 'w'}, plot({type: 'line', area: ['count', 'sum'].includes(m.how), title: `${mname(m)} in order of time`, subtitle: 'A gap means there is no result.', x: all.map(x => x.label), unit: m.unit, series: [{name: mname(m), values: all.map(x => x.value)}], pick: i => drill(to(all[i]))})),
+      $('div', {class: 'w'}, grid([first(w), 'Rank', mname(m), `Change from the ${w} before`], all.map((x, i) => { const a = all[i - 1]?.value, d = x.value == null || a == null ? null : x.value - a; return [[x.label, when(x.label), link({p: 'records', f: st.f, d: to(x)})], [place.get(x.label)?.rank ?? null, String(place.get(x.label)?.rank ?? '-')], [x.value, mval(m, x.value)], [d, d == null ? '-' : (d > 0 ? '+' : '') + (m.unit === '%' ? `${d.toFixed(1)} points` : full(d))]]; }).reverse(), `Every ${w}`, {per: 8})))];
+  if (s.by && !s.sure) out.push(note(`Places of groups: ${unfair(s)}`));
+  else if (s.by && ps.length > 1) {
+    const [p0, p1] = ps.slice(-2), A = ranked(s, scope, K.inside(sec, p0, scope)), B = ranked(s, scope, K.inside(sec, p1, scope)), was = new Map(A.list.map(x => [x.label, x])), now = new Map(B.list.map(x => [x.label, x])), ids = [...new Set([...now.keys(), ...was.keys()])], last = ps.slice(-8), lead = ranked(s).list.slice(0, rk.tn);
+    out.push($('div', {class: 'cards'}, $('div', {class: 'w'}, ids.length ? grid([dname(s.by), `Rank ${when(p1.label)}`, `Rank ${when(p0.label)}`, 'Places', when(p1.label), when(p0.label)], ids.map(k => { const b = now.get(k), a = was.get(k), d = a && b ? a.rank - b.rank : null; return [gname(s.by, k), [b?.rank ?? null, b ? String(b.rank) : '-'], [a?.rank ?? null, a ? String(a.rank) : '-'], [d, d == null ? '-' : d > 0 ? `▲ ${d}` : d < 0 ? `▼ ${-d}` : '='], [b?.value ?? null, b ? mval(m, b.value) + (b.few ? ' *' : '') : '-'], [a?.value ?? null, a ? mval(m, a.value) + (a.few ? ' *' : '') : '-']]; }), `How places changed: ${dname(s.by).toLowerCase()}`, {note: `${mname(m)} in the last two complete ${w}s. - means no result in that ${w}. Places move easily when few records stand behind them.`, per: 8}) : note(`No group has a result in the last two complete ${w}s.`)),
+      lead.length ? $('div', {class: 'w'}, plot({type: 'matrix', title: `${mname(m)} by ${dname(s.by).toLowerCase()} and ${w}`, subtitle: `Highest groups first, the last ${last.length} complete ${w}s. Stronger colour means higher.`, rows: lead.map(x => x.name), cols: last.map(p => when(p.label)), matrix: (() => { const cells = last.map(p => new Map(K.rank(m, s.by, scope, K.inside(sec, p, scope)).list.map(x => [x.label, x.value]))); return lead.map(x => cells.map(c => c.get(x.label) ?? null)); })(), unit: m.unit})) : null));
+  }
+  return part(ttl, why, controls, ...out);
+}
+const rankPage = () => K.measures.length || K.values.length ? [{id: 'groups', t: 'Top and bottom rankings', node: rankGroups}, {id: 'values', t: 'Highest and lowest values', node: rankValues}, {id: 'compare', t: 'Performance comparison', node: rankCompare}, {id: 'time', t: 'Rankings over time', node: rankTime},
+  ...(K.gone.some(x => !st.f.sec || x.section === st.f.sec) ? [{id: 'gone', t: 'What cannot be ranked', node: () => $('div', {class: 'card'}, T('h3', 'What cannot be ranked'), T('p', 'These figures lack data, so they are not offered above.', 'sub'), table(['Figure', 'Section', 'Reason'], K.gone.filter(x => !st.f.sec || x.section === st.f.sec).map(x => [x.name, title(x.section), x.reason])))}] : [])].map(w => ({...w, s: null, size: 'wide'})) : null;
+
 // ---- pages
 const open = i => S.opportunities.c.status?.[i] === 'open', due = d => d != null && d < C.NOW, soon = (d, n) => d != null && d >= C.NOW && d <= C.NOW + n * DAY, yes = i => S.sales.c.status?.[i] === 'confirmed';
 const money = (s, st) => S[s].c.status ? scope.rows[s].filter(st) : [];
@@ -228,8 +327,9 @@ const PAGES = {
   sales: ['Sales', () => S.sales || S.quotations ? [...tiles('', 'total_sales', 'actual_revenue', 'average_sale', 'sales_growth', 'total_quotations', 'accepted', 'rejected', 'acceptance_rate'), ...trend('revenue', 'Actual revenue', 'Confirmed sales by order date.'), ...trend('sales', 'Confirmed sales', 'Number of sales by order date.'), ...(S.quotations?.c.status_text ? [{id: 'qstat', t: 'Quotations by status', s: 'quotations', node: () => donut('Quotations by status', 'Share of quotations', 'quotations', 'status_text', C.tally(scope.rows.quotations, i => S.quotations.c.status_text[i]))}] : []),
     ...(S.sales?.c.product ? sums('prod', 'Revenue by product', 'Confirmed sales. A sale with several products counts as its own group.', 'sales', () => money('sales', yes), 'product', i => S.sales.c.product[i]) : []), ...(C.linked('sales', 'customer') ? sums('cust', 'Revenue by customer', 'Confirmed sales.', 'sales', () => money('sales', yes), 'customer_key', i => S.sales.c.customer_key[i]) : []), ...rateBy('acceptance_rate', 'quotations', 'owner', 'Quotation acceptance by employee', 'Decided quotations in brackets.'), ...forecasts(['sales']),
     ...(S.quotations?.c.valid_until ? lists('exp', 'Pending quotations past their date', `Valid until before ${D.date}`, 'quotations', i => S.quotations.c.status?.[i] === 'pending' && due(S.quotations.c.valid_until[i]), ['_key', 'customer', 'status_text', 'amount', 'valid_until']) : [])] : null],
+  rankings: ['Statistics & Rankings', rankPage, rankHead],
   insights: ['AI Insights', null], records: ['Records', null], compare: ['Compare', null], builder: ['Report builder', null], quality: ['Data quality', null], history: ['History', null]};
-const MISSING = {leads: 'leads', opportunities: 'opportunities or deals', customers: 'customers', activities: 'activities or a user log', sales: 'quotations or sales'};
+const MISSING = {leads: 'leads', opportunities: 'opportunities or deals', customers: 'customers', activities: 'activities or a user log', sales: 'quotations or sales', rankings: D.rankings ? 'figures that can be ranked' : 'rankings yet, because they were analysed by an earlier version (run the crm step again)'};
 function widgets(p) {
   const list = PAGES[p][1]?.(); if (!list) return null; const l = layout(), order = l.order[p] || [], place = w => { const i = order.indexOf(w.id); return i < 0 ? 1e6 : i; };
   return list.map((w, n) => ({...w, n})).sort((a, b) => place(a) - place(b) || a.n - b.n);
@@ -244,6 +344,7 @@ function board(p) {
     try { if (w.many) w.many().forEach((t, n) => group.append($('div', {class: 'w'}, n ? null : tools(w), t))); else group.append($('div', {class: 'w' + (w.size === 'wide' ? ' wide' : ''), 'data-w': w.id}, tools(w), w.node())); }
     catch (e) { console.error(e); FAILED.push(`${w.t}: ${e.message}`); group.append($('div', {class: 'w'}, $('div', {class: 'card'}, T('h3', w.t), T('p', 'This card could not be drawn.', 'sub')))); }
   }
+  const top = PAGES[p][2]?.(); if (top) out.unshift(top);
   if (edit) out.unshift(customize(p, all.filter(hid)));
   if (!shown.length) out.push(T('p', st.f.sec ? `Nothing on this page belongs to ${title(st.f.sec)}. Reset the section filter to see it.` : 'Every card on this page is hidden. Choose Customize to show them again.', 'note'));
   return out;
@@ -267,6 +368,11 @@ function members() {                                // which records the open vi
     return [m.section, g ? g.recs : k.recs, `${kname(k)}${d.gl ? `: ${d.gl}` : ''}${d.a ? ` for ${d.a[1]}` : ''}`, `${kv(k)}. ${k.formula}. ${k.value == null ? k.reason + '.' : ''}${k.numerator != null && k.unit === '%' && k.good ? ` ${n0(k.numerator)} of these ${n0(k.denominator)} records succeeded.` : ''}${k.left_out ? ` ${plural(k.left_out, 'record')} left out, because a needed value is ${MISSED}.` : ''} Period: ${k.period}.`]; } }
   if (d.i) { const x = D.insights.find(y => y.id === d.i); if (x && S[x.section]) { const set = new Set(scope.rows[x.section]); return [x.section, x.records.map(k => S[x.section].at.get(k)).filter(i => set.has(i)), x.title, `${x.text}${filterText() ? ' The active filters limit the records below.' : ''}`]; } }
   if (d.m) { const s = C.series(d.m, scope, st.f), n = s?.periods.indexOf(d.at); if (s && n >= 0) return [s.section, s.recs[n], `${s.name}: ${d.at}`, `${s.values[n] == null ? MISSED : full(s.values[n])}. Records in this period.`]; }
+  if (d.rk || d.rp) {                                // a place in a ranking of groups or of periods
+    const [key, by, at] = d.rk || d.rp, m = K.measures.find(x => x.key === key), p = d.rp && m && K.spans(m.section, by, st.f).find(x => x.label === at);
+    const x = m && (d.rk ? (r => [...r.list, ...r.none].find(y => y.label === at))(K.rank(m, by, scope)) : p && K.overTime(m, [p], scope)[0]);
+    if (m) return [m.section, x?.recs || [], `${mname(m)} for ${d.rk ? gname(by, at) : at}`, `${mval(m, x?.value ?? null)}. ${m.formula}. These are the records behind it.`];
+  }
   if (d.fn != null && S.leads) { const k = C.linked('opportunities', 'lead'), o = S.opportunities?.c.status, t = d.fn === 0 ? null : new Set((k || []).filter((x, i) => x && (d.fn === 1 || o?.[i] === 'won'))); return ['leads', scope.rows.leads.filter(i => !t || t.has(S.leads.key[i])), ['Leads', 'Leads with an opportunity', 'Leads with a won deal'][d.fn], '']; }
   if (d.q != null) { const x = D.quality.problems[d.q]; if (x && S[x.section]) return [x.section, x.ids.map(k => S[x.section].at.get(k)).filter(i => i != null), `${title(x.section)}: ${x.check}`, x.affects.length ? `Affects ${x.affects.join(', ')}.` : '']; }
   const s = ok(d.s || st.f.sec), eq = d.eq || {}; return [s, within(s, eq), title(s) + (Object.keys(eq).length ? `: ${Object.values(eq).flat().join(', ')}` : ''), ''];
@@ -368,7 +474,7 @@ const TOOLS = {insights, records, compare, builder, quality, history: past};
 const bad = C.verify(); document.body.dataset.check = bad.length ? bad.join('; ') : 'ok';
 function render() {
   scope = C.scope(st.f); live.length = 0; const y = scrollY, act = document.activeElement?.getAttribute?.('aria-label'), opened = document.querySelector('.pick[open]>summary')?.textContent.replace(/ \(\d+\)$/, '');
-  const names = Object.keys(PAGES), nav = $('div', {id: 'side'}, T('h1', D.title), T('p', `Report date ${D.date}`, 'sub'), $('nav', {'aria-label': 'Pages'}, names.flatMap((p, i) => [i === 7 ? $('hr') : null, $('a', {href: link({p, f: st.f}), 'aria-current': p === st.p ? 'page' : null}, PAGES[p][0])])));
+  const names = Object.keys(PAGES), nav = $('div', {id: 'side'}, T('h1', D.title), T('p', `Report date ${D.date}`, 'sub'), $('nav', {'aria-label': 'Pages'}, names.flatMap(p => [p === 'records' ? $('hr') : null, $('a', {href: link({p, f: st.f}), 'aria-current': p === st.p ? 'page' : null}, PAGES[p][0])])));
   const usual = !['quality', 'history'].includes(st.p), can = !!PAGES[st.p][1], L = Object.keys(store.v.layouts);
   const view = $('div', {id: 'view'}, T('h2', PAGES[st.p][0]), T('p', [D.files, D.question].filter(Boolean).join(' · '), 'sub'),
     bad.length ? $('div', {class: 'warnbar'}, $('b', {}, 'Some figures differ from the report. '), `Use the report for these: ${bad.join(', ')}.`) : null, D.verdict.level !== 'ready' && st.p !== 'quality' ? $('p', {class: 'verdict v-' + D.verdict.level}, $('b', {}, `${D.verdict.level === 'revise' ? '✗' : '!'} ${D.verdict.label}. `), $('a', {href: link({p: 'quality', f: st.f})}, 'See why')) : null,
@@ -380,7 +486,7 @@ function render() {
   document.body.dataset.failed = FAILED.join('; ');
 }
 if (PRINT) {                                         // all pages below each other, for the PDF
-  scope = C.scope(); app.replaceChildren($('div', {id: 'view', class: 'wide'}, ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'insights'].filter(p => p === 'insights' || PAGES[p][1]()).map(p => $('section', {class: 'pg'}, T('h2', `${D.title}: ${PAGES[p][0]}`), T('p', `Report date ${D.date}. All records.`, 'sub'), ...(PAGES[p][1] ? board(p) : TOOLS[p]()).flat(3).filter(Boolean))))); live.forEach(f => f());
+  scope = C.scope(); app.replaceChildren($('div', {id: 'view', class: 'wide'}, ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'rankings', 'insights'].filter(p => p === 'insights' || PAGES[p][1]()).map(p => $('section', {class: 'pg'}, T('h2', `${D.title}: ${PAGES[p][0]}`), T('p', `Report date ${D.date}. All records.`, 'sub'), ...(PAGES[p][1] ? board(p) : TOOLS[p]()).flat(3).filter(Boolean))))); live.forEach(f => f());
 } else {
   let page = ''; const turn = () => { const old = JSON.stringify([st.p, st.d, st.r]); read(); const now = JSON.stringify([st.p, st.d, st.r]); render(); if (page && old !== now) scrollTo(0, 0); page = now; };
   addEventListener('hashchange', turn); turn(); let tm; addEventListener('resize', () => { clearTimeout(tm); tm = setTimeout(() => live.forEach(f => f()), 120); });

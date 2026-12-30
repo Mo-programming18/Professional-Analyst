@@ -56,7 +56,7 @@ function hover(e,t){const show=(x,y)=>{tip.textContent=t;tip.style.opacity=1;con
 const cut=(s,n)=>{s=String(s);return s.length>n?s.slice(0,n-1)+'…':s};
 const draw={
  bar(c,W){const n=c.labels.length,row=30,neg=c.values.some(v=>v<0),lw=Math.min(W*.36,Math.max(...c.labels.map(l=>Math.min(String(l).length,30)))*7+10),pad=66;
-  const mx=Math.max(0,...c.values),mn=Math.min(0,...c.values),x0=lw+(mn<0?pad:0),w=Math.max(40,W-x0-pad),X=v=>x0+(v-mn)/((mx-mn)||1)*w,s=sv('svg',{viewBox:`0 0 ${W} ${n*row+6}`,height:n*row+6});
+  const mx=Math.max(0,c.max??0,...c.values),mn=Math.min(0,...c.values),x0=lw+(mn<0?pad:0),w=Math.max(40,W-x0-pad),X=v=>x0+(v-mn)/((mx-mn)||1)*w,s=sv('svg',{viewBox:`0 0 ${W} ${n*row+6}`,height:n*row+6});
   c.values.forEach((v,i)=>{const y=i*row+5,h=18,a=X(0),b=X(v),L=Math.abs(b-a),r=Math.min(4,L),d=v>=0?1:-1;
    s.append(sv('text',{x:lw-8,y:y+13,'text-anchor':'end',class:'v'},cut(c.labels[i],Math.floor(lw/7))));
    if(L>0)s.append(sv('path',{d:`M${a} ${y}H${b-d*r}Q${b} ${y} ${b} ${y+r}V${y+h-r}Q${b} ${y+h} ${b-d*r} ${y+h}H${a}Z`,fill:v<0?'var(--neg)':'var(--s1)','fill-opacity':c.sel!=null&&c.sel!==i?.3:1}));

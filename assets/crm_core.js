@@ -208,6 +208,50 @@ function CRM(D) {
   // share of a section's records whose value is known: rates per group mislead when it is low
   const known = (s, a) => { const v = S[s]?.a[a]; return v?.length ? v.filter(x => !(x.length === 1 && x[0] === MISSED)).length / v.length : 0; };
 
+  // ---- rankings: what can be ranked comes from scripts/crm/rankings.py, and the rules here are the same
+  const R = D.rankings || {measures: [], dims: [], values: [], gone: [], periods: {}, base: []};
+  function usable(m, rows) {                  // records with a value of a number column; only confirmed sales, as in the KPIs
+    const {[m.field]: v, [m.field + '_cur']: cur, status: st} = S[m.section].c;
+    return rows.filter(i => (!m.only || st[i] === m.only) && v[i] != null && (!m.currency || cur[i] === m.currency));
+  }
+  function measure(m, sc, rows) {             // {value, n: records it rests on, recs, left: records left out} for part of a section; value null when it cannot be calculated
+    if (m.id) {
+      const k = kpi(m.id, {...sc, rows: {...sc.rows, [m.section]: rows}}).find(k => (k.currency ?? null) === (m.currency ?? null));
+      return !k || k.value == null ? {value: null, n: 0, recs: [], left: k?.left_out || 0} : {left: k.left_out, value: k.value, n: m.how === 'rate' ? k.denominator : m.how === 'mean' ? k.recs.length : rows.length, recs: k.recs};
+    }
+    const recs = usable(m, rows), {[m.field]: v, [m.field + '_cur']: cur, status: st} = S[m.section].c, left = rows.filter(i => (!m.only || st[i] === m.only) && (v[i] == null || (m.currency && cur[i] == null))).length, t = sum(recs.map(i => S[m.section].c[m.field][i]));
+    return recs.length ? {value: (m.how === 'sum' ? t : t / recs.length) * (m.kind === 'percent' ? 100 : 1), n: recs.length, recs, left} : {value: null, n: 0, recs, left};
+  }
+  function empty(m, rows) {                   // a sum over a period is a real 0 only when nothing in it is missing
+    const {[m.field]: v, [m.field + '_cur']: cur, status: st} = S[m.section].c;
+    if (m.how !== 'sum' || (st && m.only && rows.length && rows.every(i => st[i] == null))) return false;
+    const r = rows.filter(i => !m.only || st[i] === m.only);
+    return m.currency ? r.every(i => v[i] != null && cur[i] != null && cur[i] !== m.currency) : !r.length;
+  }
+  function order(list) {                      // highest first; equal values share a rank
+    list.sort((a, b) => b.value - a.value || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+    list.forEach((x, i) => { const y = list[i - 1]; x.rank = y && Math.abs(x.value - y.value) <= 1e-9 * Math.max(1, Math.abs(x.value)) ? y.rank : i + 1; });
+    return list;
+  }
+  const groupsOf = (s, dim) => S[s].a[dim] ? i => S[s].a[dim][i] : dim === 'customer' ? i => [S[s].c.customer_key[i] ?? MISSED] : i => [label(S[s].c[dim.split('.')[1]][i])];
+  function rank(m, dim, sc, rows = sc.rows[m.section], least = 1) {
+    const get = groupsOf(m.section, dim), g = new Map(), list = [], none = [], few = []; let several = false;
+    for (const i of rows) { const vs = get(i); if (vs.length > 1) several = true; for (const v of vs) g.has(v) ? g.get(v).push(i) : g.set(v, [i]); }
+    const missed = g.get(MISSED)?.length || 0; g.delete(MISSED);
+    for (const [k, r] of g) { const x = {label: k, ...measure(m, sc, r)}; (x.value == null ? none : x.n < least ? few : list).push(x); }
+    return {list: order(list), none, few, missed, several};
+  }
+  const sure = (m, dim) => m.how !== 'rate' || !S[m.section].a[dim] || known(m.section, dim) >= ENOUGH;
+  const day0 = t => Date.parse(t + 'T00:00:00Z');
+  function spansOf(s, freq, f = {}) {         // complete periods that lie wholly in the chosen dates
+    return (R.periods[s]?.[freq] || []).map(([p, a, b]) => ({label: p, a: day0(a), b: day0(b)})).filter(x => (!f.from || x.a >= day0(f.from)) && (!f.to || x.b <= day0(f.to) + DAY));
+  }
+  const inside = (s, p, sc) => { const d = S[s].c[S[s].date]; return sc.wide[s].filter(i => d[i] != null && d[i] >= p.a && d[i] < p.b); };
+  function overTime(m, ps, sc) {              // a measure in every period, in order of time
+    return ps.map(p => { const rows = inside(m.section, p, sc), x = measure(m, sc, rows); return {...x, ...(x.value == null && empty(m, rows) ? {value: 0, n: rows.length} : {}), label: p.label, p}; });
+  }
+  const ranks = {...R, usable, measure, rank, order, sure, spans: spansOf, inside, overTime};
+
   // ---- does the browser agree with Python?
   function verify() {
     const mine = kpis(scope()), key = k => [k.id, k.currency, k.group].join('|'), M = new Map(mine.map(k => [key(k), k])), bad = [];
@@ -220,8 +264,12 @@ function CRM(D) {
     }
     if (mine.length !== D.kpis.length) bad.push(`${mine.length} figures instead of ${D.kpis.length}`);
     for (const s of D.series) if (JSON.stringify(series(s.id, scope()).values.map(v => v == null ? null : +v.toFixed(4))) !== JSON.stringify(s.values.map(v => v == null ? null : +v.toFixed(4)))) bad.push(s.name + ' over time');
+    for (const b of R.base) {
+      const m = R.measures.find(x => x.key === b.measure), all = scope(), mine = b.by ? rank(m, b.by, all).list : order(overTime(m, spansOf(m.section, b.freq).slice(-24), all).filter(x => x.value != null));
+      if (mine.length !== b.rows.length || mine.some((x, i) => { const y = b.rows[i]; return x.label !== y.label || x.rank !== y.rank || x.n !== y.n || !near(y.value, x.value); })) bad.push(`${m.name} ranked by ${b.by || b.freq}`);
+    }
     return bad;
   }
-  return {S, NOW, scope, kpi, kpis, series, tally, label, linked, converted, verify, has, start, end, known};
+  return {S, NOW, scope, kpi, kpis, series, tally, label, linked, converted, verify, has, start, end, known, ranks};
 }
 if (typeof module !== 'undefined') module.exports = {CRM, MISSED};

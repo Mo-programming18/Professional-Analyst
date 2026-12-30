@@ -56,7 +56,7 @@ def pack(run, name, page, contacts=False):
     return {"name": name, "title": page["title"], "made": page["date"], "question": page["question"], "date": A["date"], "files": page["plan"].get("file", ""), "verdict": page["verdict"], "options": A["options"],
             "sections": sections, "attrs": {a: t for a, (t, *_) in scope.ATTRS.items() if any(a in x["attrs"] for x in sections.values())},
             "kpis": [{**k, "records": len(k["records"])} for k in read_json(out / "kpis.json")], "meta": [{x: k[x] for x in ("id", "section", "name", "formula")} for k in KPIS],
-            "series": A["series"], "forecasts": A["forecasts"], "no_forecast": A["no_forecast"], "goals": A["goals"], "insights": A["insights"], "tests": A["tests"], "written": written, "quality": quality,
+            "series": A["series"], "forecasts": A["forecasts"], "no_forecast": A["no_forecast"], "goals": A["goals"], "insights": A["insights"], "tests": A["tests"], "rankings": A.get("rankings"), "written": written, "quality": quality,
             "links": read_json(out / "links.json"), "history": A["history"], "open": next((r["data"]["open"] for r in [read_json(out / "results" / "crm.json")]), []),
             "cleaning": next((t["rows"] for t in read_json(out / "results" / "crm.json")["tables"] if t["title"] == "Cleaning log"), []), "contacts": contacts}
 
