@@ -21,6 +21,8 @@ def run(ctx):
         return ctx.caveat(f"Only {len(s)} complete {name}(s); too few to describe a trend.")
     if info["excluded_partial"]:
         ctx.caveat(f"Incomplete {name}(s) {', '.join(info['excluded_partial'])} left out of trends, because partial data looks like a drop.")
+    if info["missed"]:
+        ctx.caveat(f"Every {t} is {MISSED} in {', '.join(info['missed'][:6])}. Trends use only the longest stretch without such a {name}.")
     if info["filled_gaps"]:
         ctx.caveat(f"{info['filled_gaps']} {name}(s) had no data and were {'counted as zero' if a == 'sum' else 'interpolated'}.")
     rate = ctx.cols[t]["role"] == "binary"
@@ -55,7 +57,7 @@ def run(ctx):
     change = (fitted[-1] - fitted[0]) / abs(base) if base else None
     if p < 0.05 and abs(tau) > 0.15:
         ctx.finding(f"{t} trends {'up' if slope > 0 else 'down'} by about {sh(abs(slope))} per {name}, a "
-                    f"{pct(abs(change)) if change is not None else 'n/a'} move from {s.index[0]} to {s.index[-1]}.",
+                    f"{pct(abs(change)) if change is not None else '-'} move from {s.index[0]} to {s.index[-1]}.",
                     {"slope": slope, "change": change, "from": s.index[0], "to": s.index[-1], "tau": tau, "p": p,
                      "periods": len(v)}, "high" if len(v) >= 12 else "medium", stage="descriptive")
     else:

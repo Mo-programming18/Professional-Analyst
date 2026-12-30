@@ -47,8 +47,8 @@ const D=JSON.parse(document.getElementById('data').textContent),app=document.get
 function el(t,a={},...k){const e=document.createElement(t);for(const[n,v]of Object.entries(a))if(v!=null)e.setAttribute(n,v);for(const c of k.flat())if(c!=null)e.append(c);return e}
 function sv(t,a={},txt){const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const[n,v]of Object.entries(a))e.setAttribute(n,v);if(txt!=null)e.textContent=txt;return e}
 const T=(t,x,c)=>el(t,{dir:'auto',class:c},x);
-const full=(v,u='')=>v==null?'n/a':new Intl.NumberFormat('en',{maximumFractionDigits:Math.abs(v)>=1000?0:Math.abs(v)>=1?2:4}).format(v)+(u||'');
-const short=(v,u='')=>v==null?'n/a':(Math.abs(v)>=1e4?new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(v):full(v))+(u||'');
+const full=(v,u='')=>v==null?'-':new Intl.NumberFormat('en',{maximumFractionDigits:Math.abs(v)>=1000?0:Math.abs(v)>=1?2:4}).format(v)+(u||'');
+const short=(v,u='')=>v==null?'-':(Math.abs(v)>=1e4?new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(v):full(v))+(u||'');
 function ticks(a,b,n=5){if(a===b)b=a+1;const r=(b-a)/n,p=10**Math.floor(Math.log10(r)),s=[1,2,2.5,5,10].find(k=>k*p>=r)*p,o=[];for(let v=Math.floor(a/s)*s;v<b+s*.999;v+=s)o.push(+v.toPrecision(12));return o}
 function hover(e,t){const show=(x,y)=>{tip.textContent=t;tip.style.opacity=1;const w=tip.offsetWidth;tip.style.left=Math.max(4,Math.min(innerWidth-w-8,x+12))+'px';tip.style.top=Math.max(4,y-tip.offsetHeight-10)+'px'};
  e.addEventListener('pointermove',v=>show(v.clientX,v.clientY));e.addEventListener('pointerleave',()=>tip.style.opacity=0);
@@ -90,7 +90,7 @@ const draw={
   c.labels.forEach((a,i)=>{s.append(sv('text',{x:l-8,y:i*q+q/2+4,'text-anchor':'end',class:'v'},cut(a,Math.floor(l/7.5))));
    s.append(sv('text',{x:0,y:0,transform:`translate(${l+i*q+q/2+4} ${n*q+12}) rotate(-35)`,'text-anchor':'end'},cut(a,11)));
    c.labels.forEach((b,j)=>{if(j>i)return;const v=c.matrix[i][j],p=v==null?0:Math.round(Math.abs(v)*100);
-    const e=sv('rect',{x:l+j*q+1,y:i*q+1,width:q-2,height:q-2,rx:3,style:`fill:color-mix(in oklab,var(--${v<0?'neg':'s1'}) ${p}%,var(--mid))`});hover(e,`${a} and ${b}\n${v==null?'n/a':v.toFixed(2)}`);s.append(e);
+    const e=sv('rect',{x:l+j*q+1,y:i*q+1,width:q-2,height:q-2,rx:3,style:`fill:color-mix(in oklab,var(--${v<0?'neg':'s1'}) ${p}%,var(--mid))`});hover(e,`${a} and ${b}\n${v==null?'-':v.toFixed(2)}`);s.append(e);
     if(q>=34&&v!=null&&i!==j){const t=sv('text',{x:l+j*q+q/2,y:i*q+q/2+4,'text-anchor':'middle',style:`pointer-events:none;fill:${p>55?'#fff':'var(--ink)'}`},v.toFixed(1));s.append(t)}})});return s},
  matrix(c,W){const n=c.rows.length,m=c.cols.length,l=Math.min(180,W*.32,Math.max(...c.rows.map(a=>String(a).length))*7+12),w=(W-l)/m,q=32,H=n*q+30,s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H}),
    all=c.matrix.flat().filter(v=>v!=null),hi=Math.max(...all,0),lo=Math.min(...all,0);
@@ -111,14 +111,14 @@ const draw={
   tx.forEach((v,i)=>{if(i%gap===0)s.append(sv('text',{x:X(v),y:H-b+18,'text-anchor':'middle'},short(v,c.xunit)))});
   s.append(sv('text',{x:l+(W-l-r)/2,y:H-4,'text-anchor':'middle',class:'v'},c.xlabel));s.append(sv('text',{x:0,y:11,class:'v'},c.ylabel));
   const many=c.x.length>250;c.x.forEach((v,i)=>{const e=sv('circle',{cx:X(v),cy:Y(c.y[i]),r:many?3:4,fill:'var(--s1)','fill-opacity':many?.35:.6});hover(e,`${c.xlabel}: ${full(v,c.xunit)}\n${c.ylabel}: ${full(c.y[i],c.unit)}`);e.removeAttribute('tabindex');s.append(e)});return s}};
-function table(cols,rows){return el('div',{class:'scroll',tabindex:0},el('table',{},el('thead',{},el('tr',{},cols.map(c=>T('th',String(c))))),el('tbody',{},rows.map(r=>el('tr',{},r.map(c=>T('td',c==null?'':String(c))))))))}
+function table(cols,rows){return el('div',{class:'scroll',tabindex:0},el('table',{},el('thead',{},el('tr',{},cols.map(c=>T('th',String(c))))),el('tbody',{},rows.map(r=>el('tr',{},r.map(c=>T('td',c==null?'-':String(c))))))))}
 function rowsOf(c){if(c.type==='bar')return[['','Value'],c.labels.map((l,i)=>[l,full(c.values[i],c.unit)])];
  if(c.type==='hist')return[['From','To','Rows'],c.counts.map((v,i)=>[full(c.edges[i]),full(c.edges[i+1]),v])];
  if(c.type==='matrix')return[['',...c.cols],c.matrix.map((r,i)=>[c.rows[i],...r.map(v=>full(v,c.unit))])];
  if(c.type==='box')return[['','Rows','Low','25%','Median','75%','High','Unusual'],c.boxes.map((b,i)=>[c.labels[i],full(b[5]),...b.slice(0,5).map(v=>full(v,c.unit)),b[6]])];
  if(c.type==='scatter')return[[c.xlabel,c.ylabel],c.x.slice(0,200).map((v,i)=>[full(v,c.xunit),full(c.y[i],c.unit)])];
  if(c.type==='heatmap')return[['',...c.labels],c.matrix.map((r,i)=>[c.labels[i],...r])];
- return[['Period',...c.series.map(s=>s.name),...(c.band?['Low','High']:[])],c.x.map((x,i)=>[x,...c.series.map(s=>s.values[i]==null?'':full(s.values[i])),...(c.band?[full(c.band.lo[i]),full(c.band.hi[i])].map(v=>v==='n/a'?'':v):[])])]}
+ return[['Period',...c.series.map(s=>s.name),...(c.band?['Low','High']:[])],c.x.map((x,i)=>[x,...c.series.map(s=>s.values[i]==null?'':full(s.values[i])),...(c.band?[full(c.band.lo[i]),full(c.band.hi[i])].map(v=>v==='-'?'':v):[])])]}
 const live=[];
 function chart(c){const box=el('div',{class:'chart'}),k=el('div',{class:'card'},T('h3',c.title),c.subtitle?T('p',c.subtitle,'sub'):null,box);
  if(c.type==='line'&&c.series.length>1)k.append(el('div',{class:'legend'},c.series.map((s,i)=>el('span',{},el('i',{style:`border-color:${s.ref?'var(--ink2)':`var(--s${i+1})`};${s.ref?'border-top-style:dashed':''}`}),s.name))));

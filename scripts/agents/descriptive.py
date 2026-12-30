@@ -47,7 +47,7 @@ def run(ctx):
                     {"value": total, "rows": len(y.dropna()), "mean": y.mean(), "median": y.median()}, stage="descriptive")
     limit = {"quick": 2, "standard": 4}.get(ctx.depth, 8)
     for d in [x for x in ctx.dims if x != t][:limit]:
-        key = df[d].map(lab, na_action="ignore").fillna("(missing)")
+        key = with_missed(df[d])
         g = y.groupby(key).agg(["sum", "mean", "count"])
         g = g[g["count"] > 0]
         if len(g) < 2:

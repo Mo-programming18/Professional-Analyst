@@ -46,12 +46,12 @@ def changes(ctx):
         test = stats.ttest_1samp(diff, 0) if w == m else stats.ttest_ind(s.values[-w:], s.values[-2 * w:-w], equal_var=False)
         p = float(test.pvalue) if w >= 3 and np.isfinite(test.pvalue) else None
         if p is not None and p >= 0.05:
-            ctx.finding(f"Comparing {label}, {t} changed by {sh(d)} ({pct(rel) if rel is not None else 'n/a'}), which is within its normal "
+            ctx.finding(f"Comparing {label}, {t} changed by {sh(d)} ({pct(rel) if rel is not None else '-'}), which is within its normal "
                         f"{FREQ_NAME[freq]}-to-{FREQ_NAME[freq]} variation. There is no reliable change to explain.",
                         {"before": v0, "after": v1, "change": d, "relative": rel, "p": p, "reliable": False}, "medium", stage="diagnostic")
             return
         main = f"{'more' if vol > 0 else 'fewer'} rows (volume)" if abs(vol) >= abs(val) else f"a different average {t} per row"
-        ctx.finding(f"Comparing {label}, {t} changed by {sh(d)} ({pct(rel) if rel is not None else 'n/a'}). Volume contributed {sh(vol)} "
+        ctx.finding(f"Comparing {label}, {t} changed by {sh(d)} ({pct(rel) if rel is not None else '-'}). Volume contributed {sh(vol)} "
                     f"and average {t} per row contributed {sh(val)}, so the main source is {main}.",
                     {"before": v0, "after": v1, "change": d, "relative": rel, "volume_effect": vol, "value_effect": val, "p": p,
                      "rows_before": n0, "rows_after": n1, "mean_before": m0, "mean_after": m1}, stage="diagnostic",
@@ -70,7 +70,7 @@ def changes(ctx):
         return
     best = None
     for c in [x for x in ctx.dims if x != t]:
-        key = df[c].map(lab, na_action="ignore").fillna("(missing)")
+        key = with_missed(df[c])
         g0, g1 = y[A].groupby(key[A]).agg(["sum", "mean", "count"]), y[B].groupby(key[B]).agg(["sum", "mean", "count"])
         idx = g0.index.union(g1.index)
         g0, g1 = g0.reindex(idx).fillna(0), g1.reindex(idx).fillna(0)
@@ -97,7 +97,7 @@ def changes(ctx):
                         {"dimension": c, "lead": lead.index[0], "lead_change": lead.iloc[0], "net_change": d,
                          "contributions": con.head(10).to_dict()}, stage="diagnostic",
                         caveat="This shows where the change sits, not what caused it.")
-            if a == "sum" and lead.index[0] != "(missing)":
+            if a == "sum" and lead.index[0] != MISSED:
                 drill(ctx, y, per, s.index, c, lead.index[0], was, now, name=FREQ_NAME[freq])
         h = con.head(12)
         ctx.chart("bar", f"Where the change in {t} came from, by {c}", label, labels=h.index, values=h.values * (100 if rate else 1),
@@ -108,7 +108,7 @@ def drill(ctx, y, per, index, dim, seg, was, now, name):
     """Follows the main contributor one level down: size, orders or value, start date, spread.
     Only the main one, because its fall shows through in every other breakdown."""
     df, t = ctx.df, ctx.target
-    inside = df[dim].map(lab, na_action="ignore").eq(seg).fillna(False).astype(bool)
+    inside = with_missed(df[dim]).eq(seg).fillna(False).astype(bool)
     A, B = per.isin(was) & y.notna(), per.isin(now) & y.notna()
     a, b, ra, rb = y[A & inside], y[B & inside], y[A & ~inside].sum(), y[B & ~inside].sum()
     if len(a) < 10 or a.sum() <= 0 or len(b) == 0:

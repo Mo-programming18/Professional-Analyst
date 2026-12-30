@@ -7,15 +7,14 @@ import json, math
 import numpy as np
 import pandas as pd
 
-from pacore import FREQ_NAME, lab, period_table, pick_freq, read_json
+from pacore import FREQ_NAME, MISSED, period_table, pick_freq, read_json, with_missed
 
 MAX_CELLS, MAX_DIMS, MAX_VALUES, MAX_MEASURES, MAX_POINTS = 15000, 4, 20, 5, 4000
-NONE = "(missing)"
 
 
 def codes_of(s, top, order=None):
     """Category numbers and labels, most frequent first or in the order the file defines; rare values are grouped as Other."""
-    s = s.map(lab, na_action="ignore").fillna(NONE).astype(str)
+    s = with_missed(s).astype(str)
     vc = s.value_counts()
     keep = list(vc.index[:top]) if len(vc) > top + 1 else list(vc.index)
     if order:

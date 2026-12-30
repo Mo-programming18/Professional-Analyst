@@ -19,7 +19,7 @@ def run(ctx):
     if total.get("agg") == "sum" and total.get("value", 0) > 0:
         best = None
         for d, seg in R["descriptive"]["data"]["segments"].items():
-            seg = {k: v for k, v in seg.items() if k != "(missing)" and v["count"] >= max(20, .02 * total["rows"])}
+            seg = {k: v for k, v in seg.items() if k != MISSED and v["count"] >= max(20, .02 * total["rows"])}
             if len(seg) < 3:
                 continue
             avg = sum(v["sum"] for v in seg.values()) / sum(v["count"] for v in seg.values())

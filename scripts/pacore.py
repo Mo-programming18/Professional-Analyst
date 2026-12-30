@@ -58,7 +58,7 @@ def file_hash(path):
 
 def fmt(x, unit=""):
     if x is None or (isinstance(x, float) and not math.isfinite(x)):
-        return "n/a"
+        return "-"
     a = abs(x)
     if a >= 1000:
         s = f"{x:,.0f}"
@@ -76,7 +76,7 @@ def fmt(x, unit=""):
 
 
 def pct(x, digits=1):
-    return "n/a" if x is None or not math.isfinite(x) else f"{100 * x:.{digits}f}%"
+    return "-" if x is None or not math.isfinite(x) else f"{100 * x:.{digits}f}%"
 
 
 def slug(s):
@@ -727,8 +727,18 @@ def period_table(df, time, value, agg, freq):
     if len(s) == 0:
         return s, info
     full = pd.period_range(s.index.min(), s.index.max(), freq=s.index.freq)
-    info["filled_gaps"] = int(len(full) - s.notna().sum())
     s = s.reindex(full)
+    empty = s.isna() & g.size().reindex(full).notna()          # there are rows, but every value is missing
+    info["missed"] = [str(x) for x in full[empty]]
+    if empty.any():                                            # zero or a guess would be wrong: keep the longest run without such a period
+        run = empty.cumsum()[~empty]
+        best = run.value_counts().loc[lambda c: c == c.max()].index.max() if len(run) else None
+        keep = run.index[run == best]
+        info["excluded_value"] = float(s.drop(keep).sum())
+        s, full = s[keep], keep
+        if len(s) == 0:
+            return s, info
+    info["filled_gaps"] = int(s.isna().sum())
     s = s.fillna(0.0) if agg == "sum" else s.interpolate().ffill().bfill()
     width = {"D": 1, "W": 7, "M": 30, "Q": 91, "Y": 365}[freq]
     if gap < 0.5 * width and len(s) > 3:
@@ -739,7 +749,7 @@ def period_table(df, time, value, agg, freq):
         if s.index[-1].end_time.normalize() - t.max().normalize() > slack:
             drop.append(s.index[-1])
         info["excluded_partial"] = [str(x) for x in drop]
-        info["excluded_value"] = float(s[drop].sum()) if drop else 0.0
+        info["excluded_value"] += float(s[drop].sum()) if drop else 0.0
         s = s.drop(drop)
     return s, info
 
@@ -850,6 +860,16 @@ class Context:
     def caveat(self, text):
         if text not in self.out["caveats"]:
             self.out["caveats"].append(text)
+
+
+MISSED = "Missed"         # shown for an empty source value; saved data keeps the real empty value
+
+
+def with_missed(s):
+    """Readable categories of a column. Empty values become Missed; a real value that says so stays distinguishable."""
+    t = s.map(lab, na_action="ignore").astype(object)
+    same = t.map(lambda v: str(v).strip().casefold() == MISSED.casefold(), na_action="ignore").eq(True)
+    return t.mask(same, f"{MISSED} (status in data)").where(t.notna(), MISSED)
 
 
 def lab(v):

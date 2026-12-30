@@ -25,7 +25,7 @@ def design(df, nums, cats, fit):
             parts.append(x.isna().astype(float).to_numpy())
             owner.append(c)
     for c in cats:
-        k = df[c].map(lab, na_action="ignore").fillna("(missing)")
+        k = with_missed(df[c])
         vc = k[fit].value_counts()
         for lv in vc[vc >= 10].index[:20]:
             parts.append((k == lv).astype(float).to_numpy())

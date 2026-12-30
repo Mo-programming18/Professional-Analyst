@@ -14,7 +14,7 @@ def run(ctx):
     ctx.table("Columns", ["Column", "Role", "Missing", "Unique", "Typical value"],
               [[ctx.title(c), d["role"], pct(df[c].isna().mean()), int(df[c].nunique()),
                 fmt(float(df[c].median()), ctx.unit(c)) if d["type"] == "number" and df[c].notna().any()
-                else ("" if df[c].dropna().empty else str(df[c].dropna().mode().iloc[0])[:40])]
+                else (MISSED if df[c].dropna().empty else str(df[c].dropna().mode().iloc[0])[:40])]
                for c, d in ctx.cols.items() if c in df])
     ms = ctx.measures[: {"quick": 6, "standard": 12}.get(ctx.depth, 20)]
     t = ctx.target if ctx.target in ctx.measures else None

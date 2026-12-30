@@ -128,7 +128,7 @@ class Sheet:
         a = self.r
         for row in rows:
             for i, v in enumerate(row, 1):
-                x, f = value(v, i == 1)
+                x, f = value("Missed" if v is None else v, i == 1)
                 self.put(i, x, f or ("#,##0.##" if isinstance(x, float) else None))
                 self.widths[i] = max(self.widths.get(i, 10), min(len(str(v)) + 2, 48))
             self.r += 1
@@ -185,6 +185,8 @@ def dashboard_sheet(book, title, cube):
             c.type = "bar"
             c.y_axis.scaling.min = 0 if all((r[main] or 0) >= 0 for r in rows) else None
             c.x_axis.scaling.orientation = "maxMin"
+        if any(r[main] is None for r in rows):
+            return                      # Excel would draw the word Missed as a zero
         c.title, c.legend, c.height, c.width = f"{head[main - 1]} {name[0].lower() + name[1:]}", None, 7.5, 17
         c.x_axis.delete = c.y_axis.delete = False
         c.add_data(Reference(S.ws, min_col=main + 1, min_row=a, max_row=min(b, a + (400 if kind == "line" else 11))))

@@ -42,15 +42,15 @@ function sums(S,q,by,skip,from=q.from,to=q.to,all){const c=S.cells,k=S.measures.
   a.n+=c.n[i];for(let j=0;j<k;j++){a.s[j]+=c.s[j][i];a.c[j]+=c.c[j][i]}}
  return o}
 function val(S,a,j){if(!a)return null;if(j<0||j>=S.measures.length)return a.n;const m=S.measures[j];return a.c[j]?m.agg==='sum'?a.s[j]:a.s[j]/a.c[j]*(m.rate?100:1):null}
-function trend(S,q,j){const m=j<0?ROWS:S.measures[j],o=sums(S,q,'p',null),x=[],v=[],P=new Set(S.time.partial);
- for(let i=q.from;i<=q.to;i++)if(!P.has(i)){const y=val(S,o.get(i),j);x.push(S.time.periods[i]);v.push(y==null&&m.agg==='sum'?0:y)}
- return{x,v}}
+function trend(S,q,j){const m=j<0?ROWS:S.measures[j],o=sums(S,q,'p',null),x=[],v=[],miss=[],P=new Set(S.time.partial);
+ for(let i=q.from;i<=q.to;i++)if(!P.has(i)){const y=val(S,o.get(i),j);x.push(S.time.periods[i]);v.push(y==null&&m.agg==='sum'&&!o.has(i)?0:y);if(y==null&&o.has(i))miss.push(S.time.periods[i])}
+ return{x,v,miss}}
 function kpi(S,q,j){const m=j<0?ROWS:S.measures[j],v=val(S,sums(S,q).get(0),j);let sub='';
  if(v!=null&&ranged(S,q)){const n=q.to-q.from+1,P=S.time.partial,a=q.from-n,ok=a>=0&&!P.some(i=>i>=a&&i<=q.to),b=ok?val(S,sums(S,q,null,null,a,q.from-1).get(0),j):null;
   if(b)sub=(m.rate||m.unit==='%'?`${v>=b?'+':''}${p1(v-b)} points`:`${v>=b?'+':''}${p1(100*(v-b)/Math.abs(b))}%`)+` vs the ${n>1?n+' '+S.time.word+'s':S.time.word} before`}
  if(!sub&&v!=null&&(ranged(S,q)||q.f.some(x=>x>=0))){const t=val(S,sums(S,q,null,null,0,0,true).get(0),j);
   if(m.agg==='sum'&&t>0&&v>=0&&v<=t)sub=`${p1(100*v/t)}% of all`;else if(t!=null)sub=`${short(t,m.unit)} overall`}
- return el('div',{class:'card',title:full(v,m.unit)},T('span',label(m),'sub'),el('b',{},short(v,m.unit)),el('span',{class:'sub'},sub||'\u00a0'))}
+ return el('div',{class:'card',title:full(v,m.unit)},T('span',label(m),'sub'),el('b',{},v==null?'Missed':short(v,m.unit)),el('span',{class:'sub'},sub||'\u00a0'))}
 const pick=(text,opts,value,on)=>{const s=el('select',{},opts.map(([v,t])=>el('option',{value:v},t)));s.value=value;s.addEventListener('change',()=>{on(s.value);body()});return{node:el('label',{},text,s),s}};
 // Single values behind the distribution charts, for the rows that pass the filters.
 function pts(S,q){const P=S.points,o=[];if(!P)return o;const r=ranged(S,q);
@@ -124,7 +124,7 @@ function body(){if(cur===D.sets.length)return versusBody();const S=D.sets[cur],q
  const order=[...new Set([j,...S.measures.map((_,i)=>i),-1])].slice(0,5);
  const kids=[line,el('div',{class:'tiles'},order.map(i=>kpi(S,q,i)))];
  if(S.time){const t=trend(S,q,j),P=S.time.partial.filter(i=>i>=q.from&&i<=q.to).map(i=>S.time.periods[i]);
-  if(t.x.length)kids.push(chart({type:'line',title:`${label(m)} by ${S.time.word}`,subtitle:P.length?`Incomplete ${S.time.word}s are counted in the figures but not drawn: ${P.join(', ')}`:'',x:t.x,unit:m.unit,series:[{name:m.name,values:t.v}]}));
+  if(t.x.length)kids.push(chart({type:'line',title:`${label(m)} by ${S.time.word}`,subtitle:[P.length?`Incomplete ${S.time.word}s are counted in the figures but not drawn: ${P.join(', ')}.`:'',t.miss.length?`Gap: every value is Missed in ${t.miss.join(', ')}.`:''].filter(Boolean).join(' '),x:t.x,unit:m.unit,series:[{name:m.name,values:t.v}]}));
   else kids.push(el('p',{class:'note'},`Only incomplete ${S.time.word}s are selected, so there is no line to draw.`))}
  const bars=S.dims.map((d,k)=>{const o=sums(S,q,k,k),a=[...o].map(([g,x])=>[g,val(S,x,j)]).filter(x=>x[1]!=null).sort((x,y)=>d.ordered?x[0]-y[0]:y[1]-x[1]),n=a.length;let b=a.slice(0,12);
   if(q.f[k]>=0&&!b.some(x=>x[0]===q.f[k])){const h=a.find(x=>x[0]===q.f[k]);if(h)b=[...b.slice(0,11),h]}
@@ -134,11 +134,11 @@ function body(){if(cur===D.sets.length)return versusBody();const S=D.sets[cur],q
  const more=explore(S,q,j);if(more.length)kids.push(el('div',{class:'two'},more));
  kids.push(detail(S,q));zone.replaceChildren(...kids);live.forEach(f=>f())}
 function detail(S,q){const by=[...S.dims.map((d,k)=>[String(k),d.name]),...(S.time?[['p',S.time.word[0].toUpperCase()+S.time.word.slice(1)]]:[])];if(!by.length)return'';
- const p=q.group==='p',M=[ROWS,...S.measures],rows=[...sums(S,q,p?'p':+q.group)].map(([g,a])=>[p?(g<0?'(no date)':S.time.periods[g]):S.dims[+q.group].values[g],...M.map((m,i)=>val(S,a,i-1))]);
+ const p=q.group==='p',M=[ROWS,...S.measures],rows=[...sums(S,q,p?'p':+q.group)].map(([g,a])=>[p?(g<0?'Missed':S.time.periods[g]):S.dims[+q.group].values[g],...M.map((m,i)=>val(S,a,i-1))]);
  rows.sort((a,b)=>{const x=a[q.sort],y=b[q.sort];if(x==null||y==null)return(x==null)-(y==null);return(typeof x==='string'?x.localeCompare(y,undefined,{numeric:true}):x-y)*(q.desc?-1:1)});
  const s=pick('Group by',by,q.group,v=>{q.group=v;q.sort=v==='p'?0:1;q.desc=true}),head=[by.find(x=>x[0]===q.group)[1],...M.map(label)].map((h,i)=>{const b=el('button',{type:'button',dir:'auto'},h+(q.sort===i?q.desc?' ▼':' ▲':''));
   b.addEventListener('click',()=>{q.desc=q.sort===i?!q.desc:i>0;q.sort=i;body();zone.querySelectorAll('th button')[i].focus()});return el('th',{scope:'col','aria-sort':q.sort===i?q.desc?'descending':'ascending':'none'},b)});
- return el('div',{class:'card'},el('div',{class:'head'},el('h3',{},'Details'),s.node,press('Download this table (CSV)',()=>save(S.name+' table.csv',[[by.find(x=>x[0]===q.group)[1],...M.map(label)],...rows]))),el('div',{class:'tall',tabindex:0},el('table',{},el('thead',{},el('tr',{},head)),el('tbody',{},rows.slice(0,200).map(r=>el('tr',{},r.map((v,i)=>T('td',i?full(v,M[i-1].unit):v))))))),
+ return el('div',{class:'card'},el('div',{class:'head'},el('h3',{},'Details'),s.node,press('Download this table (CSV)',()=>save(S.name+' table.csv',[[by.find(x=>x[0]===q.group)[1],...M.map(label)],...rows.map(r=>r.map(v=>v??'Missed'))]))),el('div',{class:'tall',tabindex:0},el('table',{},el('thead',{},el('tr',{},head)),el('tbody',{},rows.slice(0,200).map(r=>el('tr',{},r.map((v,i)=>T('td',i?v==null?'Missed':full(v,M[i-1].unit):v))))))),
   rows.length>200?el('p',{class:'sub'},`First 200 of ${rows.length} shown.`):null,S.notes.length?list(S.notes):null)}
 if(location.hash==='#print'){const all=names().map((_,i)=>{cur=i;page();app.querySelectorAll('details:not(.astable)').forEach(d=>d.open=true);return el('section',{class:'set'},[...app.childNodes])});app.replaceChildren(...all)}
 else page();
