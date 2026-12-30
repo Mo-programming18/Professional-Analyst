@@ -79,6 +79,7 @@ def run(ctx):
                 did(f"Filled missing {c} with the median", k)
         ctx.caveat("Missing numbers were filled with medians, which affects totals and understates variation.")
     kept = df.index
+    pd.Series(kept).to_pickle(ctx.dir / "source_rows.pkl")       # which source row each kept row came from
     df = df.reset_index(drop=True)
     df.to_pickle(ctx.dir / "clean.pkl")
     df.to_csv(ctx.dir / "clean.csv", index=False, encoding="utf-8-sig")

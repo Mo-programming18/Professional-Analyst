@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crm import detect  # noqa: E402
+from crm import detect, records  # noqa: E402
 from pacore import MISSED, infer_table, period_table, with_missed  # noqa: E402
 
 PA, FAILED = Path(__file__).with_name("pa.py"), []
@@ -32,12 +32,13 @@ def table(text):
 
 
 def read(name, text, **settings):
-    """Text table -> proposal without touching the disk."""
+    """Text table -> (proposal, {section: frame}) without touching the disk."""
     raw = table(text)
     df, profile = infer_table(raw)
     o = detect.parse(settings.get("set", {}), lambda c: c)
     p = detect.propose(name, df, profile, o, lambda: raw)
-    return p
+    frames = {s: records.frame(name, df, raw, s, e, o) for s, e in p["sections"].items()}
+    return p, records.split_flat(frames, p["sections"]) if len(frames) > 1 else frames
 
 
 LEADS = """Lead ID|Full Name|Lead Status|Lead Source|Email|Phone|Creation Date
@@ -121,17 +122,17 @@ def gap_tests():
 def detect_tests():
     for name, text in FILES.items():
         want = {"sales orders": "sales", "support tickets": "support"}.get(name, name)
-        p = read(name, text)
+        p, _ = read(name, text)
         ok(f"{name} is recognised without questions", list(p["sections"]) == [want] and not [q for q in p["questions"] if "currency" not in q["text"]], (list(p["sections"]), p["questions"]))
-        p = read("export", text)
+        p, _ = read("export", text)
         ok(f"{name} is recognised without its table name", list(p["sections"]) == [want], list(p["sections"]))
-    p = read("people", "Name|Email\nA|a@x.com\nB|b@x.com")
+    p, _ = read("people", "Name|Email\nA|a@x.com\nB|b@x.com")
     ok("Name and email alone are no section", not p["sections"], p["sections"])
-    p = read("deals", DEALS.replace("Proposal", "Parked"))
-    ok("Unknown statuses are asked about, not guessed", any("Parked" in q["text"] for q in p["questions"]), p["questions"])
-    p = read("deals", DEALS.replace("Proposal", "Parked"), set={"status.Opportunity Stage": "Parked>open"})
-    ok("An answered status is used", not p["questions"], p["questions"])
-    p = read("leads", LEADS.replace("Lead Source", "Mail").replace("|Web|", "|q@x.com|").replace("|Fair|", "|r@x.com|").replace("|Email|", "|Contact|"))
+    p, f = read("deals", DEALS.replace("Proposal", "Parked"))
+    ok("Unknown statuses are asked about, not guessed", any("Parked" in q["text"] for q in p["questions"]) and f["opportunities"]["status"].isna().sum() == 2, p["questions"])
+    p, f = read("deals", DEALS.replace("Proposal", "Parked"), set={"status.Opportunity Stage": "Parked>open"})
+    ok("An answered status is used", not p["questions"] and f["opportunities"]["status"].notna().all(), p["questions"])
+    p, _ = read("leads", LEADS.replace("Lead Source", "Mail").replace("|Web|", "|q@x.com|").replace("|Fair|", "|r@x.com|").replace("|Email|", "|Contact|"))
     ok("An unclear column becomes a question", any("email addresses" in q["text"] for q in p["questions"]), p["questions"])
     for bad in ({"section": "nonsense"}, {"status.X": "a>b"}, {"date": "1/2/2025"}, {"oops": "1"}):
         try:
@@ -141,7 +142,38 @@ def detect_tests():
             ok(f"Setting {bad} is refused", True)
 
 
-TESTS = [missing_tests, gap_tests, detect_tests]
+def record_tests():
+    p, f = read("sales", ORDERS)
+    cur = f["sales"]["amount_cur"].tolist()
+    ok("Currencies come from the values and are never guessed", cur == ["JOD", "JOD", "USD", "JOD", None, None] and any("currency" in q["text"] for q in p["questions"]), cur)
+    _, f = read("sales", ORDERS.replace("JOD ", "$").replace("USD ", "$"))
+    ok("A shared sign such as $ is not a currency", f["sales"]["amount_cur"].isna().all())
+    _, f = read("sales", ORDERS.replace("Grand Total", "Grand Total (JOD)"), set={"field.Grand Total (JOD)": "amount"})
+    ok("The column name can state the currency", f["sales"]["amount_cur"].tolist()[4] == "JOD" and f["sales"]["amount_cur"].tolist()[5] is None, f["sales"]["amount_cur"].tolist())
+    _, f = read("leads", LEADS)
+    ok("IDs and phones keep their original form", f["leads"]["id"].iloc[0] == "001" and f["leads"]["phone"].iloc[1] == "+962 79 123 4568", f["leads"][["id", "phone"]])
+    ok("Excel numbers become clean IDs", records.text(1001.0) == "1001" and records.text("00123") == "00123" and records.text(None) is None)
+    _, f = read("quotations", QUOTES)
+    r, c, q = records.collapse(f["quotations"], "quotations")
+    ok("A total repeated on product rows counts once", len(r) == 4 and r["amount"].sum() == 1350 and not c and not q, (len(r), r["amount"].sum(), c, q))
+    _, f = read("quotations", QUOTES.replace("Chair|2|100|1000", "Chair|2|100|200"))
+    r, c, q = records.collapse(f["quotations"], "quotations")
+    ok("Different line totals are asked about", q and r.set_index("_key").loc["Q1", ["amount"]].isna().all(), (q, r["amount"].tolist()))
+    r, c, q = records.collapse(f["quotations"], "quotations", "add")
+    ok("Agreed line totals are added", r.set_index("_key")["amount"]["Q1"] == 1200 and not q, r["amount"].tolist())
+    _, f = read("leads", LEADS + "\n001|Someone Else|Converted|Web|a@x.com|0791234567|2025-05-02")
+    r, c, _ = records.collapse(f["leads"], "leads")
+    ok("Rows that disagree are a conflict, not a choice", len(r) == 6 and r.set_index("_key")["name"]["001"] is None and [x["field"] for x in c] == ["name"], (c, r["name"].tolist()))
+    flat = """Lead Name|Lead Status|Lead Source|Deal Name|Deal Stage|Deal Amount|Currency
+A|Converted|Web|Big|Closed Won|900|JOD
+B|New|Web||||
+C|Qualified|Fair|Small|Proposal|100|JOD"""
+    p, f = read("crm", flat)
+    ok("A flat table is split into its sections", set(f) == {"leads", "opportunities"} and len(f["leads"]) == 3 and len(f["opportunities"]) == 2, {k: len(v) for k, v in f.items()})
+    ok("Rows of a flat table stay linked", f["opportunities"]["lead"].tolist() == f["leads"]["_key"].iloc[[0, 2]].tolist(), f["opportunities"].to_dict("list"))
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests]
 
 
 def main(only=()):
