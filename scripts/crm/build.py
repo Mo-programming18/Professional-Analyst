@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 from pacore import MISSED, Context, file_hash, fmt, load_tables, read_json, slug, write_json
-from crm import history, link, quality, records
+from crm import history, link, quality, rankings, records
 from crm.analysis import analyse
 from crm.compare import compare
 from crm.insights import hide, interpret
@@ -138,6 +138,7 @@ def build(run, name, sets, sections=None, compared=(), keep=None):
         raise ValueError(f"these data have no {', '.join(lost)}; choose from {', '.join(frames)}")
     goals = [g for g in ("descriptive", "diagnostic", "predictive", "prescriptive") if any(g in c["goals"] for c in sets.values())]
     A = analyse(M, attrs, goals, sections)
+    ranked = rankings.rankings(M, attrs, kpis)
     C = [compare(M, attrs, x) for x in compared]
     problems, full, twins = quality.check(frames, conflicts)
     out = run / name
@@ -152,13 +153,13 @@ def build(run, name, sets, sections=None, compared=(), keep=None):
     for f in (out / "results").glob("crm*.json"):
         f.unlink()                                    # an analysis that no longer runs must not leave its old result
     results = [publish(run, name, date, seen, show(kpis), show(problems), show(full), show(twins), links, questions, logs, errors + failed, sets)]
-    more, insights = explain(run, name, A, C)
+    more, insights = explain(run, name, A, C, ranked, sections)
     old = history.save(keep or out / "history", date, results[0]["data"]["files"], kpis, insights)
-    write_json(out / "analysis.json", {**A, "insights": insights, "comparisons": C, "sections": sections, "options": options, "date": date, "history": old, "attributes": sorted({a for x in attrs.values() for a in x})})
+    write_json(out / "analysis.json", {**A, "rankings": ranked, "insights": insights, "comparisons": C, "sections": sections, "options": options, "date": date, "history": old, "attributes": sorted({a for x in attrs.values() for a in x})})
     return results + more
 
 
-def explain(run, name, A, C):
+def explain(run, name, A, C, ranked, sections=None):
     """Findings, charts and tables of the four analyses, one result file per kind."""
     ctx = {s: Context(f"crm_{a}", run, name, {}, {"columns": {}}, {}) for s, a in (("descriptive", "changes"), ("diagnostic", "causes"), ("predictive", "forecast"), ("prescriptive", "actions"))}
     insights = interpret(A, lambda stage, text, ev, strength, cav: ctx[stage].finding(hide(text), ev, strength, cav and hide(cav), stage))
@@ -180,6 +181,9 @@ def explain(run, name, A, C):
     for x in A["no_forecast"]:
         ctx["predictive"].caveat(x)
     out = list(ctx.items())
+    r = Context("crm_rankings", run, name, {}, {"columns": {}}, {})
+    rankings.publish(r, ranked, sections, hide)
+    out.append(("descriptive", r))
     if C:
         c = Context("crm_compare", run, name, {}, {"columns": {}}, {})
         for x in C:
