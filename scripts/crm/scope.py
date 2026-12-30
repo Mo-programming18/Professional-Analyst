@@ -72,15 +72,25 @@ def attributes(frames):
             if sec is None or sec == s:
                 if col in f:
                     out[s][a] = [[v] for v in with_missed(f[col])]
-                elif a == "owner" and ("customers", "owner") in label and any(rel[s]["customers"]):
-                    m = label["customers", "owner"]
-                    out[s][a] = [list(dict.fromkeys(m[k] for k in ks if k in m)) or [MISSED] for ks in rel[s]["customers"]]
+                elif a == "owner":                   # the nearest link that has an employee: the deal, then the customer
+                    near = [(label[t, "owner"], rel[s][t]) for t in ("opportunities", "customers") if (t, "owner") in label and any(rel[s][t])]
+                    if near:
+                        out[s][a] = [next((v for m, ks in near if (v := list(dict.fromkeys(m[k] for k in ks[i] if k in m)))), [MISSED]) for i in range(len(f))]
             elif (sec, col) in label and any(rel[s][sec]):
                 m = label[sec, col]
                 out[s][a] = [list(dict.fromkeys(m[k] for k in ks if k in m)) or [MISSED] for ks in rel[s][sec]]
             elif a == "source" and s == "opportunities" and "source" in f:      # a deal's own source, when leads say nothing
                 out[s][a] = [[v] for v in with_missed(f["source"])]
     return out
+
+
+def known(attrs, sec, a):
+    """Share of the records of a section whose value is known. Rates per group mislead when it is low: customers, for example, often exist only for won deals."""
+    v = attrs[sec].get(a) or []
+    return sum(x != [MISSED] for x in v) / len(v) if v else 0
+
+
+ENOUGH = .9
 
 
 def subset(M, attrs, where=None, start=None, end=None):

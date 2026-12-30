@@ -3,7 +3,7 @@ import pandas as pd
 
 from crm.kpis import calculate
 from crm.schema import SECTIONS
-from crm.scope import ATTRS, subset
+from crm.scope import ATTRS, ENOUGH, known, subset
 
 BY = {"employee": "owner", "source": "source", "product": "product", "plan": "plan", "type": "customer_type"}
 # only figures that mean the same for every group
@@ -48,13 +48,16 @@ def compare(M, attrs, text):
     else:
         raise ValueError(f"cannot compare by {by!r}; choose from {', '.join([*BY, 'month', 'year'])}")
     got = {n: {(k["id"], k["currency"]): k for k in calculate(m)[0]} for n, m in parts.items()}
-    rows = []
+    rows, unfair = [], {}
     for i in SHOW:
         for key in sorted({k for g in got.values() for k in g if k[0] == i}, key=lambda k: str(k[1])):
             cells = [g.get(key) for g in got.values()]
             if all(c is None or c["value"] is None for c in cells) or not next(c for c in cells if c)["section"] in secs:
                 continue
             one = next(c for c in cells if c)
+            if by in BY and any(c and c["unit"] == "%" for c in cells) and (share := known(attrs, one["section"], BY[by])) < ENOUGH:
+                unfair[one["name"]] = (share, one["section"])
+                continue
             v = [None if c is None else c["value"] for c in cells]
             d = v[-1] - v[0] if len(v) == 2 and None not in v else None
             rows.append({"id": i, "name": one["name"], "section": one["section"], "currency": key[1], "unit": next((c["unit"] for c in cells if c and c["value"] is not None), ""), "values": v,
@@ -62,6 +65,8 @@ def compare(M, attrs, text):
                          "difference": d, "relative": 100 * d / abs(v[0]) if d is not None and v[0] and one["unit"] != "%" else None})
     if any(x for r in rows for x in r["few"]):
         notes.append("Rates marked * rest on fewer than 30 records, so differences between them may be chance.")
+    for n, (share, s) in unfair.items():
+        notes.append(f"{n} is not compared: the {title.lower()} is known for only {100 * share:.0f}% of {SECTIONS[s]['title'].lower()}, so the rates would mislead.")
     if not rows:
         raise ValueError(f"nothing can be compared by {by} in {', '.join(SECTIONS[s]['title'].lower() for s in M.frames)}")
     return {"by": by, "title": title, "groups": list(parts), "rows": rows, "notes": notes}

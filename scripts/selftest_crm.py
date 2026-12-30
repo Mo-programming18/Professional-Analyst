@@ -440,7 +440,113 @@ def history_tests():
         ok("A damaged file is left out", len(history.read(tmp)) == 2)
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, compare_tests, history_tests, pipeline_tests, flat_tests]
+PROBE = r"""
+<script>(async () => {
+const out = {}, P = CRMPAGE, C = P.C, wait = ms => new Promise(r => setTimeout(r, ms)), key = k => [k.id, k.currency, k.group].join('|'), $$ = q => [...document.querySelectorAll(q)];
+const at = async x => { location.hash = '#' + encodeURIComponent(JSON.stringify(x)); await wait(60); }, press = async (q, t) => { const b = $$(q).find(e => e.textContent.trim().startsWith(t)); if (!b) throw Error('no ' + t); b.click(); await wait(60); };
+const files = []; URL.createObjectURL = b => { files.push(b); return 'blob:x'; }; HTMLAnchorElement.prototype.click = function () { files.at(-1).label = this.download; };
+const b64 = async b => { let s = ''; for (const x of new Uint8Array(await b.arrayBuffer())) s += String.fromCharCode(x); return btoa(s); };
+try {
+  out.check = document.body.dataset.check;
+  out.kpis = CASES.map(f => Object.fromEntries(C.kpis(C.scope(f)).map(k => [key(k), [k.value, k.state, k.left_out]])));
+  out.pages = {};
+  for (const p of ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'insights', 'records', 'compare', 'builder', 'quality', 'history']) for (const f of [{}, CASES[0]]) { await at({p, f}); const t = document.getElementById('view').innerText; out.pages[p + (f.source ? '+' : '')] = [document.body.dataset.failed, /NaN|undefined|\[object/.test(t), document.documentElement.scrollWidth <= innerWidth]; }
+  out.missed = (await at({p: 'records', f: {}, d: {s: 'opportunities'}}), document.getElementById('view').innerText);
+  await at({p: 'leads', f: CASES[0]}); await press('.tile', 'Total leads'); out.drill = [document.getElementById('view').innerText.match(/(\d+) records?\. Select/)?.[1], C.scope(CASES[0]).rows.leads.length, JSON.parse(decodeURIComponent(location.hash.slice(1))).f];
+  $$('tr.go')[0].click(); await wait(60); out.detail = $$('dt').length; out.bad = !!window.HACKED || $$('#view img').length > 0;
+  await at({p: 'leads', f: {}}); const n = $$('.tile').length, first = $$('.tile span')[0].textContent; await press('button', 'Customize'); $$('.edit button').find(b => b.textContent === 'Hide').click(); await wait(60); $$('.edit button').find(b => b.textContent === '▶').click(); await wait(60);
+  window.prompt = () => 'Mine'; await press('button', 'Save as a layout'); out.layout = [n, $$('.tile').length, first, $$('.tile span')[0].textContent, Object.keys(JSON.parse(localStorage.getItem('pa-crm-dashboard') || '{}').layouts || {})];
+  await press('button', 'Done'); await at({p: 'builder', f: CASES[0]}); window.prompt = () => 'Web report'; await press('button', 'Save report'); await press('button', 'New report'); const s = $$('select').find(x => [...x.options].some(o => o.value === 'Web report')); await at({p: 'builder', f: {}}); const s2 = $$('select').find(x => [...x.options].some(o => o.value === 'Web report')); s2.value = 'Web report'; s2.dispatchEvent(new Event('change')); await wait(80); out.report = [document.querySelector('#preview h3').textContent, JSON.parse(decodeURIComponent(location.hash.slice(1))).f];
+  files.length = 0; $$('#preview>.tools button').find(b => b.textContent === 'Excel').click(); $$('#preview>.tools button').find(b => b.textContent === 'CSV').click(); await at({p: 'leads', f: {}}); $$('.card .tools button').find(b => b.textContent === 'SVG').click(); $$('.card .tools button').find(b => b.textContent === 'PNG').click(); for (let i = 0; i < 40 && files.length < 4; i++) await wait(50);
+  out.files = await Promise.all(files.map(async b => [b.label, await b64(b)]));
+} catch (e) { out.error = String(e.stack || e); }
+const d = document.createElement('pre'); d.id = 'probe'; d.textContent = 'PROBE' + btoa(unescape(encodeURIComponent(JSON.stringify(out)))) + '-END'; document.body.append(d);
+})();</script></body>"""
+PERIODIC = {"new_leads", "new_customers", "lead_growth", "sales_growth", "retention", "customer_growth", "acquisition", "customers_by_status"}
+
+
+def dashboard_run(files, tmp, *extra):
+    (tmp / "in").mkdir()
+    write(tmp / "in", files)
+    pa("profile", tmp / "in", "--out", tmp / "run")
+    pa("plan", tmp / "run", "--goals", ",".join(ALL), "--depth", "quick", "--set", "*.crm.date=" + DAY)
+    pa("run", tmp / "run", "--approved")
+    pa("crm", tmp / "run")
+    pa("report", tmp / "run", "--draft", *extra)
+    return tmp / "run" / "reports" / "crm-dashboard.html"
+
+
+def dashboard_part(name, files, cases):
+    """Uses the real page in a browser and compares its filtered figures with the ones Python calculates."""
+    import base64, io, openpyxl
+    import export
+    exe = export.browser()
+    if not exe:
+        return print("SKIP  CRM dashboard: no Chrome, Edge or Chromium found")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        page = dashboard_run(files, tmp)
+        html = page.read_text(encoding="utf-8")
+        ok(f"{name}: the page holds no contact details and loads nothing from outside", not re.search(r"@example|@x\.com|\"\\+?\d*079\d{7}\"", html) and not re.search(r"<(?:script|link|img)[^>]+(?:src|href)=.?http", html))
+        js = json.dumps([{k: v for k, v in (("from", c.get("start")), ("to", c.get("end")), *c.get("where", {}).items()) if v} for c in cases])
+        probe = tmp / "probe.html"
+        probe.write_text(html.replace("</body>", PROBE.replace("(async () => {", "const CASES = " + js + ";(async () => {", 1)), encoding="utf-8")
+        dom = subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={tmp / 'browser'}", "--window-size=1200,900", "--virtual-time-budget=20000", "--dump-dom", probe.as_uri()], capture_output=True, text=True, encoding="utf-8", timeout=100).stdout
+        m = re.search(r'id="probe">PROBE(.+?)-END', dom)
+        ok(f"{name}: the page answered", bool(m), dom[-300:])
+        if not m:
+            return
+        r = json.loads(base64.b64decode(m[1]))
+        ok(f"{name}: every step worked", "error" not in r, r.get("error"))
+        ok(f"{name}: browser and Python agree on every figure", r["check"] == "ok", r["check"])
+        frames = {f.stem: pd.read_pickle(f) for f in (tmp / "run" / "crm" / "records").glob("*.pkl")}
+        A = json.loads((tmp / "run" / "crm" / "analysis.json").read_text(encoding="utf-8"))
+        M, at = kpis.Model(frames, json.loads((tmp / "run" / "crm" / "links.json").read_text(encoding="utf-8")), DAY, A["options"]), scope.attributes(frames)
+        for c, got in zip(cases, r["kpis"]):
+            bad = []
+            for k in kpis.calculate(scope.subset(M, at, **c))[0]:
+                if k["id"] in PERIODIC and ("start" in c or "end" in c):
+                    continue
+                v, state, left = got.get("|".join(x or "" for x in (k["id"], k["currency"], k["group"])), (None, None, None))
+                if state != k["state"] or left != k["left_out"] or (v is None) != (k["value"] is None) or (v is not None and not math.isclose(v, k["value"], rel_tol=1e-9, abs_tol=1e-9)):
+                    bad.append((k["id"], k["value"], v, k["state"], state, k["left_out"], left))
+            ok(f"{name}: filtered figures agree for {c}", not bad, bad[:4])
+        if "error" in r:
+            return
+        wrong = {p: v for p, v in r["pages"].items() if v != ["", False, True]}
+        ok(f"{name}: every page is drawn, with and without filters", len(r["pages"]) > 12 and not wrong, wrong)
+        ok(f"{name}: a KPI opens exactly its records and keeps the filters", int(r["drill"][0].replace(",", "")) == r["drill"][1] and r["drill"][2] == json.loads(js)[0], r["drill"])
+        ok(f"{name}: a record opens its details and text from the data never runs", r["detail"] > 3 and not r["bad"], (r["detail"], r["bad"]))
+        a = r["layout"]
+        ok(f"{name}: cards can be hidden and moved, and the layout is saved", a[1] == a[0] - 1 and a[2] != a[3] and a[4] == ["Mine"], a)
+        ok(f"{name}: a saved report opens again with its filters", r["report"] == ["Web report", json.loads(js)[0]], r["report"])
+        got = {Path(n).suffix: base64.b64decode(b) for n, b in r["files"]}
+        ok(f"{name}: all four file kinds are made", set(got) == {".xlsx", ".csv", ".svg", ".png"}, list(got))
+        book = openpyxl.load_workbook(io.BytesIO(got[".xlsx"]))
+        ok(f"{name}: the Excel file opens with every record", book.sheetnames == ["KPIs", "Records"] and book["Records"].max_row == r["drill"][1] + 1, (book.sheetnames, book["Records"].max_row))
+        ok(f"{name}: the CSV file has the same records", len(pd.read_csv(io.BytesIO(got[".csv"]), dtype=str)) == r["drill"][1])
+        ok(f"{name}: charts are saved as real images without open colours", got[".png"][:8] == b"\x89PNG\r\n\x1a\n" and b"var(--" not in got[".svg"] and b"</svg>" in got[".svg"])
+        return tmp
+
+
+def dashboard_tests():
+    nasty = {**FILES, "leads": FILES["leads"].replace("Ahmed Ali", "<img src=x onerror=window.HACKED=1></script>", 1)}
+    dashboard_part("Small CRM", nasty, [{"where": {"source": ["Web"]}}, {"where": {"customer_type": ["Company"]}}, {"start": "2025-05-01", "end": "2025-06-15"}])
+
+
+def dashboard_big_tests():
+    dashboard_part("Larger CRM", big(), [{"where": {"source": ["Referral"]}}, {"where": {"owner": ["Rami", "Dana"], "plan": ["Gold"]}}, {"where": {"source": ["Web"]}, "start": "2025-01-01", "end": "2025-06-30"}])
+
+
+def fair_tests():
+    M, at, *_ = studied(big())
+    c = compare.compare(M, at, "type")
+    ok("Rates are not compared by a type that only won deals have", not any(r["id"] in ("win_rate", "lead_conversion") for r in c["rows"]) and any("Win rate is not compared" in n for n in c["notes"]), c["notes"])
+    v = [x[0] for x in at["quotations"]["owner"]]
+    ok("A quotation belongs to the employee of its deal", MISSED not in v, v[:5])
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, compare_tests, history_tests, fair_tests, dashboard_tests, dashboard_big_tests, pipeline_tests, flat_tests]
 
 
 def main(only=()):

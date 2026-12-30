@@ -3,6 +3,7 @@ import json, re, sys, time
 from pathlib import Path
 
 import dashboard
+from crm import dashboard as crm_dashboard
 from pacore import read_json, write_json
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
@@ -236,7 +237,7 @@ def cmd_report(a):
     links = [{"name": n, "file": f"{n}.html"} for n in names]
     index = []
     cubes = {} if a.no_dashboard else dashboard.cubes(run, plan, names, not a.no_points)
-    for f in ["dashboard.html", "dashboard.pdf", "analysis.xlsx", *[f"{n}.pdf" for n in names]]:
+    for f in ["dashboard.html", "dashboard.pdf", "analysis.xlsx", *[f"{n}.pdf" for n in names], *[f"{n}-dashboard.{x}" for n in names if is_crm(n) for x in ("html", "pdf")]]:
         (out / f).unlink(missing_ok=True)     # never leave a file that shows older figures
     for ds in names:
         ins, e, w = got[ds]
@@ -249,7 +250,7 @@ def cmd_report(a):
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
         v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
         page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ("CRM report" + ds[3:].replace("-", ": ", 1)) if is_crm(ds) else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
-                "plan": plan["datasets"].get(ds, {"file": ", ".join(R["crm"]["data"]["files"])} if is_crm(ds) else {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes),
+                "plan": plan["datasets"].get(ds, {"file": ", ".join(R["crm"]["data"]["files"])} if is_crm(ds) else {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes), "crm": is_crm(ds) and not a.no_dashboard and (run / ds / "analysis.json").exists(),
                 "kpis": R.get("crm" if is_crm(ds) else "descriptive", {}).get("data", {}).get("kpis", []),
                 "results": [{"agent": x, "stage": R[x].get("stage", x if x == "comparison" else "descriptive"), **{k: R[x][k] for k in ("findings", "tables", "charts", "caveats")}} for x in agents],
                 "shared": R.get("comparison", {}).get("data", {}).get("shared"), "cleaning": R.get("cleaner"), "checks": R.get("quality", {}).get("data", {}).get("checks", [])}
@@ -260,6 +261,17 @@ def cmd_report(a):
         index.append(page)
         print(f"{out / (ds + '.html')}" + ("" if ins else "  (draft: no written insights)") + (f"  ({len(w)} wording check(s) open)" if w else ""))
         print(f"  Verdict: {v['label']}" + "".join(f"\n    - {x}" for x in v["fix"] + v["caveats"]))
+    if not a.no_dashboard:
+        css, js = dashboard.shared(tpl)
+        for p in [p for p in index if is_crm(p["name"])]:
+            if not (run / p["name"] / "analysis.json").exists():
+                print(f"{p['name']}: no CRM dashboard, because its results come from an older version. Run 'crm' again")
+                continue
+            try:
+                f = crm_dashboard.build(run, p["name"], p, out / f"{p['name']}-dashboard.html", css, js, a.contacts)
+                print(f"CRM dashboard: {f}\n  It holds names and record values" + (", with emails, phones, addresses and notes." if a.contacts else ", but no emails, phones, addresses or notes.") + " Share it only with people who may see them.")
+            except Exception as e:                       # a dashboard problem must never cost the user the report
+                print(f"{p['name']}: the CRM dashboard could not be built ({type(e).__name__}: {e})")
     if len(index) > 1:
         blob = json.dumps({"index": [{"name": p["name"], "verdict": p["verdict"], "title": p["title"], "headline": (p["insights"] or {}).get("headline", ""),
                                       "kpis": p["kpis"][:3]} for p in index], "dash": bool(cubes), "date": time.strftime("%Y-%m-%d"), "question": plan["question"]},

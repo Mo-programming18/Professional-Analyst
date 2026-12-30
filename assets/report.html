@@ -66,12 +66,13 @@ const draw={
    s.append(hit)});
   s.append(sv('line',{x1:X(0),x2:X(0),y1:0,y2:n*row,stroke:'var(--axis)'}));return s},
  line(c,W){const H=270,l=54,r=16,t=10,b=28,n=c.x.length,all=[...c.series.flatMap(s=>s.values),...(c.band?[...c.band.lo,...c.band.hi]:[])].filter(v=>v!=null);
-  let lo=Math.min(...all),hi=Math.max(...all);if(lo>0&&lo<.5*hi)lo=0;const tk=ticks(lo,hi);lo=tk[0];hi=tk[tk.length-1];
+  let lo=Math.min(...all),hi=Math.max(...all);if(lo>0&&(c.area||lo<.5*hi))lo=0;const tk=ticks(lo,hi);lo=tk[0];hi=tk[tk.length-1];
   const X=i=>l+(n<2?.5:i/(n-1))*(W-l-r),Y=v=>t+(1-(v-lo)/(hi-lo))*(H-t-b),s=sv('svg',{viewBox:`0 0 ${W} ${H}`,height:H});
   for(const v of tk){s.append(sv('line',{x1:l,x2:W-r,y1:Y(v),y2:Y(v),stroke:v===0?'var(--axis)':'var(--grid)'}));s.append(sv('text',{x:l-8,y:Y(v)+4,'text-anchor':'end'},short(v,c.unit)))}
   const step=Math.ceil(n/Math.max(2,Math.floor((W-l)/90)));for(let i=0;i<n;i+=step)s.append(sv('text',{x:X(i),y:H-8,'text-anchor':i?'middle':'start'},c.x[i].split('/')[0]));
   if(c.band){const ix=c.x.map((_,i)=>i).filter(i=>c.band.lo[i]!=null);s.append(sv('path',{d:'M'+ix.map(i=>X(i)+' '+Y(c.band.hi[i])).join('L')+'L'+ix.reverse().map(i=>X(i)+' '+Y(c.band.lo[i])).join('L')+'Z',fill:'var(--s2)','fill-opacity':.15}))}
   c.series.forEach((q,k)=>{let d='',pen=false;q.values.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+X(i)+' '+Y(v);pen=true});
+   if(c.area&&k===0&&d)for(const run of d.slice(1).split('M')){const at=run.split('L').map(p=>p.split(' ')[0]);s.append(sv('path',{d:`M${run}L${at[at.length-1]} ${Y(Math.max(lo,0))}L${at[0]} ${Y(Math.max(lo,0))}Z`,fill:'var(--s1)','fill-opacity':.14}))}
    s.append(sv('path',{d,fill:'none',stroke:q.ref?'var(--ink2)':`var(--s${k+1})`,'stroke-width':q.ref?1.5:2,'stroke-linejoin':'round','stroke-linecap':'round',...(q.ref?{'stroke-dasharray':'6 4'}:{})}))});
   for(const i of c.marks||[])s.append(sv('circle',{cx:X(i),cy:Y(c.series[0].values[i]),r:5,fill:'var(--s1)',stroke:'var(--surface)','stroke-width':2}));
   const g=sv('line',{y1:t,y2:H-b,stroke:'var(--axis)',opacity:0});s.append(g);
@@ -134,7 +135,7 @@ const verdict=(v,more)=>el('div',{class:'verdict v-'+v.level},el('b',{},({ready:
 if(D.index){app.append(el('h1',{},'Analysis overview'),T('p',[D.date,D.question].filter(Boolean).join(' · '),'sub'),D.dash?el('p',{},el('a',{href:'dashboard.html'},'Open the interactive dashboard')):null);
  for(const p of D.index)app.append(el('div',{class:'card'},el('h3',{},el('a',{href:encodeURIComponent(p.name)+'.html'},p.title)),verdict(p.verdict),p.headline?T('p',p.headline):null,p.kpis.length?kpis(p.kpis):null))}
 else{const I=D.insights;
- if(D.links.length||D.dash)app.append(el('nav',{},D.links.length?el('a',{href:'index.html'},'Overview'):null,D.dash?el('a',{href:'dashboard.html'},'Dashboard'):null,D.links.map(l=>el('a',{href:encodeURIComponent(l.file),'aria-current':l.name===D.name?'page':null},l.name.replaceAll('_',' ')))));
+ if(D.links.length||D.dash)app.append(el('nav',{},D.links.length?el('a',{href:'index.html'},'Overview'):null,D.dash?el('a',{href:'dashboard.html'},'Dashboard'):null,D.crm?el('a',{href:encodeURIComponent(D.name)+'-dashboard.html'},'CRM dashboard'):null,D.links.map(l=>el('a',{href:encodeURIComponent(l.file),'aria-current':l.name===D.name?'page':null},l.name.replaceAll('_',' ')))));
  app.append(T('h1',D.title),T('p',[D.date,D.plan.file,D.question].filter(Boolean).join(' · '),'sub'));
  if(I)app.append(T('p',I.headline,'headline'),T('p',I.summary));else app.append(el('p',{class:'note'},'Draft: this version holds automatic findings only. The written interpretation has not been added.'));
  app.append(verdict(D.verdict,true));

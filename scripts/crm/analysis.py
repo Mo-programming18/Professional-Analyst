@@ -7,7 +7,7 @@ from agents.forecaster import project
 from pacore import FREQ_NAME, MISSED, SEASON, with_missed
 from crm.kpis import Stop, converted
 from crm.schema import SECTIONS
-from crm.scope import ATTRS, main_date
+from crm.scope import ATTRS, ENOUGH, main_date
 
 LEAST, ALPHA, SOON = 10, .05, 30      # records per group in a test, error rate after correction, days ahead for "soon"
 METRICS = [("new_leads", "New leads", "leads", "created", None), ("new_customers", "New customers", "customers", "since", None), ("activities_done", "Completed activities", "activities", "done", "completed"),
@@ -179,6 +179,8 @@ def gaps(M, attrs):
             continue
         for a in by:
             g = values_of(M, attrs, sec, a)
+            if g is not None and g.eq(MISSED).mean() > 1 - ENOUGH:      # the unknown part is not a random part
+                continue
             if g is None:
                 continue
             g = g[f.index]
