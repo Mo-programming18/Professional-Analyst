@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crm import detect, link, records  # noqa: E402
+from crm import detect, kpis, link, records  # noqa: E402
 from pacore import MISSED, infer_table, period_table, with_missed  # noqa: E402
 
 PA, FAILED = Path(__file__).with_name("pa.py"), []
@@ -48,6 +48,12 @@ def linked(tables, approved=None):
             frames[s], c, _ = records.collapse(f, s)
             conflicts += c
     return (frames, *link.connect(frames, conflicts, approved or {}))
+
+
+def model(tables, approved=None, date=DAY, **options):
+    frames, links, questions = linked(tables, approved)
+    out, errors = kpis.calculate(kpis.Model(frames, links, date, options))
+    return {(k["id"], k["group"] or k["currency"]): k for k in out}, frames, links, questions, errors
 
 
 LEADS = """Lead ID|Full Name|Lead Status|Lead Source|Email|Phone|Creation Date
@@ -198,7 +204,46 @@ def link_tests():
     ok("A name shared by two people never links", F["leads"]["customer_key"].isna().all() and L[-1]["ambiguous"] == 2, L)
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests]
+def kpi_tests():
+    K, F, _, _, errors = model(FILES)
+    ok("No calculation crashes", not errors, errors)
+    want = {("total_leads", None): 6, ("new_leads", None): 3, ("lead_growth", None): 50, ("lead_conversion", None): 100 * 2 / 6, ("lead_to_opportunity", None): 100 * 4 / 6,
+            ("qualification_rate", None): 100 * 2 / 6, ("total_opportunities", None): 7, ("won", None): 3, ("lost", None): 1, ("win_rate", None): 75, ("loss_rate", None): 25,
+            ("expected_revenue", "JOD"): 1000, ("expected_revenue", "USD"): 25, ("average_deal", "JOD"): 750,
+            ("total_customers", None): 4, ("new_customers", None): 1, ("acquisition", None): 100 / 3, ("customer_growth", None): 0, ("retention", None): 100 * 2 / 3,
+            ("total_activities", None): 5, ("completed", None): 2, ("pending", None): 2, ("overdue", None): 1, ("follow_up_rate", None): 100 * 2 / 3, ("activity_time", None): 3,
+            ("total_quotations", None): 4, ("accepted", None): 2, ("rejected", None): 1, ("acceptance_rate", None): 100 * 2 / 3,
+            ("total_sales", None): 5, ("actual_revenue", "JOD"): 2500, ("actual_revenue", "USD"): 200, ("average_sale", "JOD"): 1250, ("sales_growth", "JOD"): 50, ("resolution_time", None): 3}
+    for k, v in want.items():
+        got = K.get(k, {}).get("value")
+        ok(f"{k[0]}{' ' + k[1] if k[1] else ''} is {v:.4g}", got is not None and math.isclose(got, v, abs_tol=1e-9), K.get(k))
+    price = {(k["group"], k["currency"]): k["value"] for (i, _), k in K.items() if i == "price_by_plan"}
+    ok("Prices per plan leave missing prices out", price == {("Gold", "JOD"): 90, ("Basic", "JOD"): 20}, price)
+    src = {g["label"]: g["count"] for g in K["leads_by_source", None]["groups"]}
+    ok("Leads without a source are shown as Missed", src == {"Web": 3, "Fair": 2, MISSED: 1}, src)
+    k = K["actual_revenue", "JOD"]
+    ok("Left-out amounts are counted", k["left_out"] == 2 and k["state"] == "calculated_with_gaps", k)
+    ok("Every figure names its records", set(K["win_rate", None]["records"]) == {"D1", "D2", "D3", "D7"}, K["win_rate", None]["records"])
+    ok("Few records are pointed out", "few records" in K["win_rate", None]["note"], K["win_rate", None])
+    ok("A currency without history does not hide the others", K["sales_growth", "USD"]["state"] == "not_calculable", K["sales_growth", "USD"])
+    why = lambda k: K[k, None].get("reason", "") if K[k, None]["state"] == "not_calculable" else f"value {K[k, None]['value']}"
+    ok("Idle and lost need a status or agreed days", "agreed" in why("customers_by_status"), why("customers_by_status"))
+    K2, *_ = model(FILES, idle_days=20, lost_days=40)
+    st = {g["label"]: g["count"] for g in K2["customers_by_status", None]["groups"]}
+    ok("Agreed days give idle and lost customers", st == {"idle": 3} and K2["customers_by_status", None]["left_out"] == 1, st)
+    K, *_ = model({"customers": CUSTOMERS, "leads": LEADS.replace("Lead Status", "X"), "opportunities": DEALS.replace("Probability", "P")})
+    ok("Retention is not calculated from today's status", "when customers left" in why("retention"), why("retention"))
+    ok("Expected revenue needs a probability", "no probability column" in why("expected_revenue"), why("expected_revenue"))
+    K, *_ = model({"leads": re.sub(r"2025-0[45]", "2025-06", LEADS)})
+    ok("Growth needs an earlier period", "two complete" in why("lead_growth"), why("lead_growth"))
+    ok("Without opportunities there is no such rate", "not linked" in why("lead_to_opportunity"), why("lead_to_opportunity"))
+    K, *_ = model({"opportunities": DEALS.replace("|50|", "|1|").replace("|25|", "|0|").replace("|40|", "|1|").replace("|100|2025", "|1|2025")})
+    ok("An unclear probability scale is not guessed", why("expected_revenue"), why("expected_revenue"))
+    K, *_ = model({"sales": ORDERS.replace("JOD ", "").replace("USD ", "")})
+    ok("Without a currency there is no revenue figure", "currency" in why("actual_revenue"), why("actual_revenue"))
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests]
 
 
 def main(only=()):
