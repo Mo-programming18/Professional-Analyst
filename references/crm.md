@@ -55,12 +55,35 @@ Sections: leads, opportunities, customers, activities, quotations, sales, subscr
 - A rate is not compared by a value known for under 90% of the records. Customer type, for example, often exists only for won deals, which would make every win rate 100%. Say this instead of working around it.
 
 ## The CRM dashboard
-One offline file. Pages: Overview, Leads, Opportunities, Customers, Activities, Sales, AI Insights, Records, Compare, Report builder, Data quality, History.
+One offline file. Pages: Overview, Leads, Opportunities, Customers, Activities, Sales, Statistics & Rankings, AI Insights, Records, Compare, Report builder, Data quality, History.
 - Filters apply to all pages and stay when the user moves on. The page says which sections a filter cannot reach. Insights, forecasts and data quality always cover all records.
 - Every figure and most charts open their records; a record opens its details and linked records.
 - Customize hides, shows and moves cards and saves layouts. The report builder saves reports. Both live in that browser only; Customize has a backup file to move them.
 - Charts are saved as PNG or SVG, tables as CSV or Excel, pages as PDF by printing. `PA export` also makes `crm-dashboard.pdf`.
 - Reminders are lists of overdue and coming items on the report date. An offline file cannot send notifications or answer questions. Say so if asked, and answer questions about the data yourself from the findings.
-- On opening, the page recalculates every figure and warns if one differs from the report. If the user sees that warning, treat it as a fault to fix.
+- On opening, the page recalculates every figure and the saved rankings, and warns if one differs from the report. If the user sees that warning, treat it as a fault to fix.
+
+### Statistics & Rankings
+The page offers only what the data support. `scripts/crm/rankings.py` builds the list from the KPIs that could be calculated, the number columns, the columns that can group records, and the dates. Nothing has to be set.
+
+| Part | Shows |
+|---|---|
+| Top and bottom rankings | Groups by any measure: employee, lead source, product, customer, plan, type and other text columns whose values repeat |
+| Highest and lowest values | Single records by any amount or number, with average and median |
+| Performance comparison | Chosen groups against the average, all records, the highest group or one group, and a scorecard of several figures with ranks |
+| Rankings over time | Highest and lowest weeks, months, quarters or years, how places changed between the last two, and the highest groups per period |
+
+Controls: measure, group, fewest records per group, how many to show, highest or lowest, period, and sorting by any column. The shared filters apply. A bar or name opens its records.
+
+Rules to keep when quoting a ranking:
+- `Missed` is never ranked as a group, and a group without a result is named, not shown as 0. The page says how many records were left out.
+- Currencies are ranked apart. Sales count only when confirmed.
+- Highest is not always best: a high loss rate or many overdue activities are bad. Say which it is.
+- Equal values share a rank. `*` marks a rate or average from under 30 records; its place may be chance.
+- Rates are not ranked by a group known for under 90% of the records, nor by the status that defines them.
+- Only complete periods are ranked. Newer leads, deals and quotations have had less time to convert or close.
+- A place in a ranking is not a test and not a cause. For that, use the group differences of the diagnostic analysis.
+
+The report has the same results as a Rankings table and `crm_rankings` findings for the main measures. Not possible: ranking by a stage at an earlier date or by time spent in a stage, because exports hold only the current status; and ranking by a target or quota, because no such column is recognised.
 
 `RUN/crm/` holds names, emails and phones. Say so before the user shares the folder. `reports/crm.html` leaves out emails, phones and addresses. `reports/crm-dashboard.html` holds names and record values, but leaves out emails, phones, addresses and notes unless the user asks for them: `PA report RUN --contacts`.

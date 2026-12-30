@@ -15,6 +15,7 @@ Give the skill your CRM files (separate tables or one flat table, as CSV, Excel 
 - **KPIs** with their formula, the records behind them and what was left out
 - **Four analyses**: what happened, why, what may happen next and what to do
 - **AI Insights**, each with its evidence and how certain it is
+- **Statistics & Rankings**: highest and lowest groups, records and periods, comparisons against the average, and how places change over time
 - **An offline dashboard** with several pages, shared filters, click-through to records, a report builder, saved layouts, comparisons, data quality and history
 - **Export** to PDF, Excel, CSV and images
 
