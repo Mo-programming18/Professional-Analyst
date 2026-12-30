@@ -578,6 +578,13 @@ def load_typed(src, cleaning=None):
     return pd.DataFrame(cols, index=df.index), infos, notes
 
 
+def infer_table(raw):
+    """Types and profiles a table that is already in memory. Returns (typed table, profile)."""
+    typed = {c: type_column(raw[c], c) for c in raw.columns}
+    df, infos = pd.DataFrame({c: x[0] for c, x in typed.items()}, index=raw.index), {c: x[1] for c, x in typed.items()}
+    return df, profile_table(df, infos, [], {})
+
+
 def profile_table(df, infos, notes, src):
     n, cols, issues, questions = len(df), {}, [], []
     for c in df.columns:
