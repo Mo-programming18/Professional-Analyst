@@ -245,7 +245,7 @@ def cmd_report(a):
         if not R:
             print(f"{ds}: skipped, it has no results")
             continue
-        order = ["descriptive", "timeseries", "explorer", "inference", "segmentation", "customer", "text", "diagnostic", "experiment", "forecaster", "modeler", "prescriptive"]
+        order = ["descriptive", "timeseries", "explorer", "inference", "segmentation", "customer", "text", "diagnostic", "experiment", "forecaster", "modeler", "prescriptive", "crm_compare", "crm_changes", "crm"]
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
         v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
         page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ("CRM report" + ds[3:].replace("-", ": ", 1)) if is_crm(ds) else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),

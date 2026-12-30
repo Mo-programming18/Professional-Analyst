@@ -21,8 +21,9 @@ def kpi(id, section, name, formula, uses):
 class Model:
     """What a KPI function may use."""
 
-    def __init__(self, frames, links, date, options):
+    def __init__(self, frames, links, date, options, every=None):
         self.frames, self.links, self.date, self.o = frames, links, pd.Timestamp(date), options
+        self.all = every or frames          # what links may look at when frames is only a part
 
     def need(self, sec, *fields):
         f = self.frames[sec]
@@ -34,7 +35,7 @@ class Model:
         return f
 
     def linked(self, sec, ref):
-        f = self.frames[sec]
+        f = self.all[sec]
         return f[ref + "_key"] if ref + "_key" in f and f[ref + "_key"].notna().any() else None
 
     def periods(self, dates):
@@ -175,23 +176,28 @@ def _(M):
 @kpi("lead_conversion", "leads", "Lead conversion rate", "Leads that are converted, linked to a customer or linked to a won opportunity / all leads",
      "leads.status leads.customer opportunities.lead opportunities.status")
 def _(M):
+    f, proof, unsure = converted(M)
+    return ratio(f, proof, ~unsure, unsure.sum(), f"status is {MISSED} or not understood")
+
+
+def converted(M):
+    """Leads, which of them converted, and which cannot be judged."""
     f, proof, seen = M.frames["leads"], pd.Series(False, index=M.frames["leads"].index), False
     if "status" in f and f["status"].notna().any():
         proof, seen = proof | f["status"].eq("converted"), True
     if (c := M.linked("leads", "customer")) is not None:
-        proof, seen = proof | c.notna(), True
-    if "opportunities" in M.frames and (c := M.linked("opportunities", "lead")) is not None and "status" in M.frames["opportunities"]:
-        won = M.frames["opportunities"]["status"].eq("won")
+        proof, seen = proof | c.reindex(f.index).notna(), True
+    if "opportunities" in M.all and (c := M.linked("opportunities", "lead")) is not None and "status" in M.all["opportunities"]:
+        won = M.all["opportunities"]["status"].eq("won")
         proof, seen = proof | f["_key"].isin(c[won].dropna()), True
     if not seen:
         raise Stop("Nothing shows which leads converted: no understood status and no link to customers or opportunities")
-    unsure = ~proof & f["status"].isna() if "status" in f else pd.Series(False, index=f.index)
-    return ratio(f, proof, ~unsure, unsure.sum(), f"status is {MISSED} or not understood")
+    return f, proof, ~proof & f["status"].isna() if "status" in f else pd.Series(False, index=f.index)
 
 
 @kpi("lead_to_opportunity", "leads", "Lead to opportunity rate", "Leads linked to at least one opportunity / all leads", "opportunities.lead")
 def _(M):
-    c = M.linked("opportunities", "lead") if "opportunities" in M.frames else None
+    c = M.linked("opportunities", "lead") if "opportunities" in M.all else None
     if c is None:
         raise Stop("Leads and opportunities are not linked")
     f = M.frames["leads"]
@@ -280,8 +286,8 @@ def _(M):
         raise Stop("There is no understood status column, and no number of days was agreed for idle and lost")
     seen = []
     for sec, cols in (("sales", ["created"]), ("activities", ["done", "created"])):
-        if sec in M.frames and M.linked(sec, "customer") is not None:
-            seen += [M.frames[sec][["customer_key", c]].rename(columns={c: "d"}) for c in cols if c in M.frames[sec]]
+        if sec in M.all and M.linked(sec, "customer") is not None:
+            seen += [M.all[sec][["customer_key", c]].rename(columns={c: "d"}) for c in cols if c in M.all[sec]]
     if not seen:
         raise Stop("No dated sales or activities are linked to customers")
     d = pd.concat(seen).dropna()
@@ -365,6 +371,19 @@ def _(M):
     if not out:
         raise Stop(f"The price or its currency is {MISSED} for all subscriptions")
     return out
+
+
+kpi("satisfaction", "support", "Average customer satisfaction", "Average of the satisfaction scores, in the units of the source", "support.satisfaction")(
+    lambda M: [done(float((f := M.need("support", "satisfaction"))["satisfaction"].mean()), f.loc[f["satisfaction"].notna(), "_key"], bottom=int(f["satisfaction"].notna().sum()), left=f["satisfaction"].isna().sum(), why=f"score is {MISSED}")])
+kpi("usage_by_feature", "usage", "Log entries by feature", "Records per group; the share is of all records", "usage.feature")(split("usage", "feature"))
+
+
+@kpi("time_by_feature", "usage", "Time spent by feature", "Sum of the time column per feature, in the units of the source", "usage.feature usage.time")
+def _(M):
+    f = M.need("usage", "feature", "time")
+    ok = f["feature"].notna() & f["time"].notna()
+    t = f[ok].groupby("feature")["time"].sum().sort_values(ascending=False)
+    return [done(float(v), f.loc[ok & f["feature"].eq(p), "_key"], left=(f["feature"].eq(p) & ~ok).sum(), why=f"time is {MISSED}", group=p) for p, v in t.items()]
 
 
 def calculate(M):

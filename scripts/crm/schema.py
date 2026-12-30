@@ -41,6 +41,7 @@ SECTIONS = {
         "close": ("date", "expected closing date|expected close date|expected closing|closing date|close date", ""),
         "created": ("date", "opportunity date|deal created|opportunity created", "creation date|created|created at|created on|create date|created time|date"),
         "source": ("text", "opportunity source|deal source", "source"),
+        "reason": ("text", "lost reason|loss reason|reason lost|closed lost reason", ""),
         "lead": ("ref:leads", "", "lead id|lead|related lead|lead number|lead no"),
         "customer": ("ref:customers", "", "customer id|customer|account id|related customer"),
         **OWNER, **MONEY}},
@@ -76,6 +77,7 @@ SECTIONS = {
         "quantity": ("number", "", "quantity|qty"),
         "rate": ("number", "", "rate|unit price|price"),
         "discount": ("number", "", "discount|discount amount"),
+        "tax": ("number", "", "tax|taxes|tax amount|vat"),
         "customer": ("ref:customers", "", "customer id|customer|customer name|related customer"),
         "opportunity": ("ref:opportunities", "", "opportunity id|opportunity|related opportunity|deal id"),
         **OWNER, **MONEY}},
@@ -88,6 +90,7 @@ SECTIONS = {
         "quantity": ("number", "", "quantity|qty"),
         "rate": ("number", "", "rate|unit price|price"),
         "discount": ("number", "", "discount|discount amount"),
+        "tax": ("number", "", "tax|taxes|tax amount|vat"),
         "customer": ("ref:customers", "", "customer id|customer|customer name|related customer"),
         "opportunity": ("ref:opportunities", "", "opportunity id|opportunity|related opportunity|deal id"),
         "quotation": ("ref:quotations", "", "quotation number|quotation no|quotation id|quotation|quote id|quote number"),
@@ -111,6 +114,12 @@ SECTIONS = {
         "satisfaction": ("number", "customer satisfaction|csat|satisfaction", ""),
         "customer": ("ref:customers", "", "customer id|customer|related customer"),
         **OWNER}},
+    "usage": {"title": "User activity log", "one": "log entry", "tables": "usage", "fields": {
+        "id": ("id", "log id|session id", "id|number|no"),
+        "feature": ("text", "feature|feature name|feature used", "module|screen|page"),
+        "time": ("number", "time spent|minutes spent|time spent minutes|duration minutes|hours spent|seconds spent|session duration", "duration|minutes|hours|seconds"),
+        "created": ("date", "used on|login date|session date", "date|start time|started|created|timestamp"),
+        "owner": ("text", "", "user|user name|username|employee|owner")}},
 }
 
 STATUS = {
@@ -129,10 +138,11 @@ STATUS = {
               "cancelled": "cancelled|canceled|returned|refunded"},
     "subscriptions": {"active": "active|current|trialing|renewed", "ended": "ended|expired|cancelled|canceled|completed|unsubscribed", "paused": "paused|suspended|on hold"},
     "support": {"open": "open|new|pending|in progress|replied|on hold|waiting", "resolved": "resolved|closed|completed|solved|done"},
+    "usage": {},
 }
 WORDS = {s: {w: std for std, ws in m.items() for w in ws.split("|")} for s, m in STATUS.items()}
 
-LINE_FIELDS = ("product", "quantity", "rate", "discount")          # may differ between rows of one document
+LINE_FIELDS = ("product", "quantity", "rate", "discount", "tax")          # may differ between rows of one document
 CURRENCY_SIGN = {"€": "EUR", "£": "GBP", "₹": "INR", "₪": "ILS"}   # $, ¥ and ﷼ are used by several currencies
 SHARED_SIGNS = "$¥﷼"
 CURRENCY_CODES = "USD|EUR|GBP|SAR|AED|JOD|EGP|QAR|KWD|BHD|OMR|ILS|INR|TRY|CAD|AUD|CHF|JPY|CNY|IQD|LBP|SYP|MAD|TND|DZD|LYD|YER|SDG|PKR|NGN|KES|ZAR|BRL|MXN|SGD|MYR|IDR"

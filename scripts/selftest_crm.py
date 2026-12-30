@@ -3,10 +3,11 @@ import json, math, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crm import detect, kpis, link, quality, records  # noqa: E402
+from crm import analysis, compare, detect, history, insights, kpis, link, quality, records, scope  # noqa: E402
 from pacore import MISSED, infer_table, period_table, with_missed  # noqa: E402
 
 PA, FAILED = Path(__file__).with_name("pa.py"), []
@@ -316,7 +317,130 @@ def flat_tests():
         ok("A failed section needs revision", re.search(r"crm\.html.*\n  Verdict: Needs revision", pa("report", run, "--draft", "--no-dashboard")))
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, pipeline_tests, flat_tests]
+def big():
+    """600 leads over 18 months. Planted: referrals win far more often, Rami finishes few follow-ups, web leads collapse in June 2025."""
+    r, L, D, C, T, Q, S, U = np.random.default_rng(7), [], [], [], [], [], [], []
+    months = pd.period_range("2024-01", "2025-06", freq="M")
+    day = lambda m, lo=1: m.start_time + pd.Timedelta(days=int(r.integers(lo, m.days_in_month)) - 1)
+    iso = lambda d: d.strftime("%Y-%m-%d")
+    for m in months:
+        for src, n in (("Web", 5 if str(m) == "2025-06" else 20), ("Fair", 8), ("Referral", 6)):
+            for _ in range(n):
+                i, d, who = len(L) + 1, day(m), ["Rami", "Dana", "Omar"][int(r.integers(3))]
+                won, deal = r.random() < {"Web": .3, "Fair": .3, "Referral": .85}[src], r.random() < .6
+                L.append([f"L{i:04}", f"Person {i}", "Converted" if deal and won else "Qualified" if deal else "New", src, who, iso(d), f"p{i}@example.com", f"C{i:04}" if deal and won else ""])
+                if deal:
+                    late, open_ = d + pd.Timedelta(days=30), d > pd.Timestamp("2025-05-20")
+                    amount = int(r.integers(2, 40)) * 50
+                    D.append([f"D{len(D) + 1:04}", f"Deal {i}", f"L{i:04}", "Proposal" if open_ else "Closed Won" if won else "Closed Lost", amount, "JOD", 50 if open_ else 100 if won else 0, iso(late), iso(d), who,
+                              "" if open_ or won else ["Price", "Price", "Timing"][int(r.integers(3))]])
+                    if won and not open_:
+                        C.append([f"C{i:04}", f"Person {i}", ["Company", "Individual"][int(r.integers(2))], iso(late), int(r.integers(20, 70)), who])
+                        Q.append([f"Q{len(Q) + 1:04}", f"C{i:04}", D[-1][0], iso(d), iso(late), amount, "JOD", "Accepted"])
+                        S.append([f"S{len(S) + 1:04}", f"C{i:04}", Q[-1][0], ["Basic kit", "Pro kit"][int(r.integers(2))], iso(late), amount, "JOD", "Completed"])
+                        U.append([f"U{len(U) + 1:04}", f"C{i:04}", ["Gold", "Basic"][int(r.integers(2))], 40, "JOD", "Active", iso(late), ""])
+                    elif not open_:
+                        Q.append([f"Q{len(Q) + 1:04}", "", D[-1][0], iso(d), iso(late), amount, "JOD", "Rejected"])
+                ok = r.random() < (.35 if who == "Rami" else .9)
+                T.append([f"T{i:04}", ["Call", "Email", "Meeting"][int(r.integers(3))], "Done" if ok else "Open", iso(d + pd.Timedelta(days=5)), iso(d), iso(d + pd.Timedelta(days=4)) if ok else "", f"L{i:04}", who])
+    t = lambda head, rows: "\n".join([head, *("|".join(map(str, x)) for x in rows)])
+    return {"leads": t("Lead ID|Full Name|Lead Status|Lead Source|Assigned To|Creation Date|Email|Converted Customer", L),
+            "opportunities": t("Opportunity ID|Opportunity Name|Lead ID|Opportunity Stage|Expected Amount|Currency|Probability|Expected Closing Date|Creation Date|Assigned To|Lost Reason", D),
+            "customers": t("Customer ID|Customer Name|Customer Type|Customer Since|Age|Assigned Employee", C), "activities": t("Activity ID|Activity Type|Activity Status|Due Date|Creation Date|Completion Date|Lead ID|Assigned To", T),
+            "quotations": t("Quotation Number|Customer ID|Opportunity ID|Quotation Date|Valid Until|Grand Total|Currency|Quotation Status", Q),
+            "sales orders": t("Sales Order|Customer ID|Quotation Number|Product|Order Date|Grand Total|Currency|Sales Status", S),
+            "subscriptions": t("Subscription ID|Customer ID|Subscription Plan|Actual Subscription Price|Currency|Subscription Status|Start Date|End Date", U)}
+
+
+ALL = ["descriptive", "diagnostic", "predictive", "prescriptive"]
+
+
+def studied(files, goals=ALL, date=DAY, **options):
+    F, L, _ = linked(files)
+    M = kpis.Model(F, L, date, options)
+    at = scope.attributes(F)
+    A = analysis.analyse(M, at, goals)
+    found = []
+    I = insights.interpret(A, lambda *x: (found.append(x), f"f{len(found)}")[1])
+    return M, at, A, I, found
+
+
+def analysis_tests():
+    M, at, A, I, found = studied(big())
+    S, T = {s["id"]: s for s in A["series"]}, {t["metric"]: t for t in A["trends"]}
+    ok("Leads per month are counted", S["new_leads"]["values"][-2:] == [34, 19] and S["new_leads"]["periods"][-1] == "2025-06" and sum(S["new_leads"]["values"]) == len(M.frames["leads"]), S["new_leads"])
+    ok("A collapse is noticed", T["new_leads"]["clear"] is True, T["new_leads"])
+    ok("Normal variation is not called a change", T["activities_done"]["clear"] is not True or abs(T["activities_done"]["relative"]) > .3, T["activities_done"])
+    p = next(p for p in A["parts"] if p["metric"] == "new_leads")
+    web = next(x for x in p["splits"] if x["by"] == "source")
+    ok("The change is traced to web leads, exactly", web["group"] == "Web" and web["part"] == -15 and p["change"] == -15 and sum(v for _, v in web["all"]) == -15, p)
+    G = {(g["rate"], g["by"], g["group"]) for g in A["gaps"]}
+    ok("The planted differences are found", {("win_rate", "source", "Referral"), ("follow_up_rate", "owner", "Rami")} <= G, G)
+    ok("No difference is invented", not any(g[1] == "owner" and g[0] == "win_rate" or g[1] == "type" for g in G), G)
+    ok("A type known only for won deals is no explanation", not any(g[1] == "customer_type" for g in G), G)
+    ok("Only the group that stands out is named", sum(g[0] == "follow_up_rate" for g in G) == 1, G)
+    ok("Steady counts still get a realistic range", next(x for x in A["forecasts"] if x["metric"] == "new_leads")["high"][0] - next(x for x in A["forecasts"] if x["metric"] == "new_leads")["low"][0] > 5)
+    ok("Lost reasons are counted as written", A["reasons"]["top"] == "Price" and sum(n for _, n in A["reasons"]["counts"]) == A["reasons"]["total"], A["reasons"])
+    f = {x["metric"]: x for x in A["forecasts"]}
+    ok("A forecast has a range and its past error", all(l <= x <= h for l, x, h in zip(f["new_leads"]["low"], f["new_leads"]["forecast"], f["new_leads"]["high"])) and f["new_leads"]["periods"][0] == "2025-07" and f["new_leads"]["tests"] > 3, f["new_leads"])
+    ok("Every insight shows its evidence and how sure it is", I and all(x["finding_ids"] and x["evidence"] and x["status"] in insights.STATUS and x["why"] for x in I), I[:1])
+    ok("Differences between groups are never called proven", all(x["status"] == "possible" for x in I if x["kind"] in ("problem", "opportunity") and x.get("metric") in ("win_rate", "follow_up_rate")))
+    top = [x for x in I if x["top"]]
+    ok("The Overview gets 2 to 3 insights from different sections", 2 <= len(top) <= 3 and len({x["section"] for x in top}) == len(top), top)
+    ids = {s: set(f["_key"]) for s, f in M.frames.items()}
+    ok("Insights only name records that exist", all(set(x["records"]) <= ids[x["section"]] for x in I))
+    late = next(x for x in A["issues"] if x["id"] == "overdue")
+    t = M.frames["activities"]
+    ok("Overdue activities are listed", set(late["ids"]) == set(t["_key"][t["status"].eq("pending") & (t["due"] < DAY)]) and "Rami" in late["text"], late["text"])
+    _, _, A, I, found = studied(big(), ["descriptive"])
+    ok("Only the chosen analyses run", not A["forecasts"] and not A["gaps"] and {x[0] for x in found} <= {"descriptive", "diagnostic"} and not any(x["kind"] == "recommendation" for x in I), {x[0] for x in found})
+    _, _, A, I, _ = studied(FILES)
+    ok("Little data gives no forecast and says why", not A["forecasts"] and any("at least 8" in x for x in A["no_forecast"]), A["no_forecast"])
+    ok("Little data gives no group differences", not A["gaps"], A["gaps"])
+    _, _, A, _, _ = studied({"sales": ORDERS.replace("JOD 1000", "").replace("2025-05-06", "2025-03-06").replace("2025-05-11", "2025-02-01")})
+    s = {x["id"]: x for x in A["series"]}["revenue:JOD"]
+    ok("A month whose amounts are missing is a gap, a month without sales is 0", s["values"][s["periods"].index("2025-03")] is None and s["values"][s["periods"].index("2025-04")] == 0, s)
+    _, _, A, _, _ = studied(big(), date="2026-06-01")
+    s = {x["id"]: x for x in A["series"]}["new_leads"]
+    ok("An old export does not end in false zeros", s["periods"][-1] <= "2025-07" and s["values"][-1] > 0, s["periods"][-1])
+
+
+def compare_tests():
+    M, at, *_ = studied(big())
+    R = lambda text: {(r["id"], r["currency"]): r for r in compare.compare(M, at, text)["rows"]}
+    x, D = R("source=Web,Referral"), M.frames["opportunities"]
+    src = M.frames["leads"].set_index("_key")["source"]
+    for i, name in enumerate(("Web", "Referral")):
+        d = D[D["lead_key"].map(src).eq(name)]
+        ok(f"Win rate of {name} matches a separate count", math.isclose(x["win_rate", None]["values"][i], 100 * d["status"].eq("won").sum() / d["status"].isin(["won", "lost"]).sum()), x["win_rate", None])
+    s, cust = M.frames["sales"], M.frames["leads"].dropna(subset=["customer_key"]).set_index("customer_key")["source"]
+    ok("Revenue follows the links back to the lead source", x["actual_revenue", "JOD"]["values"][0] == s.loc[s["customer_key"].map(cust).eq("Web"), "amount"].sum(), x["actual_revenue", "JOD"])
+    m = R("month")
+    ok("Months are compared whole", m["total_leads", None]["values"] == [34, 19] and m["total_leads", None]["difference"] == -15, m["total_leads", None])
+    y = compare.compare(M, at, "year")
+    ok("This year is compared with the same days last year", y["groups"] == ["2024 to 07-01", "2025 to 07-01"], y["groups"])
+    ok("Plans and products have their own comparison", R("plan") and set(R("product")) and ("total_leads", None) not in R("product"), R("product").keys())
+    for bad in ("moon", "source=Nobody,Web"):
+        try:
+            compare.compare(M, at, bad)
+            ok(f"Comparing by {bad} is refused", False)
+        except ValueError:
+            ok(f"Comparing by {bad} is refused", True)
+
+
+def history_tests():
+    with tempfile.TemporaryDirectory() as tmp:
+        k = lambda v: [{"id": "won", "name": "Won", "section": "opportunities", "currency": None, "group": None, "value": v, "unit": "", "period": "all", "state": "calculated", "records": ["D1"]}]
+        history.save(tmp, "2025-07-01", ["a.csv"], k(1), [])
+        same = history.save(tmp, "2025-07-01", ["a.csv"], k(1), [])
+        two = history.save(tmp, "2025-08-01", ["a.csv"], k(2), [])
+        ok("Earlier results are kept once each", len(same) == 1 and [x["kpis"][0]["value"] for x in two] == [1, 2], two)
+        ok("The history holds no record IDs", "records" not in two[0]["kpis"][0])
+        (Path(tmp) / "20250101-000000-1.json").write_text("{", encoding="utf-8")
+        ok("A damaged file is left out", len(history.read(tmp)) == 2)
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, compare_tests, history_tests, pipeline_tests, flat_tests]
 
 
 def main(only=()):

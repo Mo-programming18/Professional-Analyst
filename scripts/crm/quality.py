@@ -9,7 +9,7 @@ from crm.kpis import affected
 from crm.schema import LINE_FIELDS, SECTIONS
 
 DEPENDS = {("activities", "done"): "completed", ("support", "done"): "resolved", ("customers", "end"): "lost", ("subscriptions", "end"): "ended"}
-OPTIONAL = {"notes", "offer", "satisfaction", *LINE_FIELDS}       # product rows are emptied when a document has several
+OPTIONAL = {"notes", "offer", "reason", "satisfaction", *LINE_FIELDS}       # product rows are emptied when a document has several
 
 
 def phone_ok(v):

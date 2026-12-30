@@ -144,9 +144,10 @@ else{const I=D.insights;
   if(I.recommendations?.length)section('Recommendations',el('ol',{class:'recs'},I.recommendations.map(x=>el('li',{},T('h3',x.action),x.why?T('p',x.why):null,x.expected_impact?T('p','Expected impact: '+x.expected_impact):null,x.risk?T('p','Risk: '+x.risk):null,ev(x.finding_ids)))))}
  const S=[['descriptive','What happened'],['diagnostic','Why it happened'],['predictive','What may happen next'],['comparison','How the datasets compare'],['prescriptive','Options and their size']];
  const known=new Set(S.map(x=>x[0])),st=(x,r)=>known.has(x.stage)?x.stage:known.has(r.stage)?r.stage:'descriptive';
- for(const[s,t]of S){const f=D.results.flatMap(r=>r.findings.filter(x=>st(x,r)===s)),of=k=>D.results.filter(r=>st(r,r)===s).flatMap(r=>r[k]),c=of('charts'),n=of('caveats'),b=of('tables');
-  if(!f.length&&!c.length&&!b.length&&!n.length)continue;
+ for(const[s,t]of S){const F=D.results.flatMap(r=>r.findings.filter(x=>st(x,r)===s)),plain=x=>s==='descriptive'&&x.id.startsWith('crm.'),f=F.filter(x=>!plain(x)),each=F.filter(plain),of=k=>D.results.filter(r=>st(r,r)===s).flatMap(r=>r[k]),c=of('charts'),n=of('caveats'),b=of('tables');
+  if(!F.length&&!c.length&&!b.length&&!n.length)continue;
   section(t,f.length?el('ul',{class:'f'},f.map(x=>el('li',{id:encodeURIComponent(x.id),dir:'auto'},x.statement,x.caveat?T('span',' '+x.caveat,'sub'):null))):null,
+   each.length?el('details',f.length?{}:{open:''},el('summary',{},`Every figure (${each.length})`),el('ul',{class:'f'},each.map(x=>el('li',{id:encodeURIComponent(x.id),dir:'auto'},x.statement,x.caveat?T('span',' '+x.caveat,'sub'):null)))):null,
    c.length?el('div',{class:'grid'},c.map(chart)):null,n.length?el('div',{class:'note'},list(n)):null,
    b.length?el('details',s==='prescriptive'?{open:''}:{},el('summary',{},`Tables (${b.length})`),b.map(x=>el('div',{},T('h3',x.title),table(x.columns,x.rows)))):null)}
  if(D.cleaning){const C=D.cleaning;section('Data quality and cleaning',C.data.clean_rows!=null?el('p',{},`${full(C.data.raw_rows)} rows loaded, ${full(C.data.removed)} removed, ${full(C.data.clean_rows)} analysed. The original file was not changed.`):null,

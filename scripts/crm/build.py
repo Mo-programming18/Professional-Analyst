@@ -5,9 +5,13 @@ from pathlib import Path
 import pandas as pd
 
 from pacore import MISSED, Context, file_hash, fmt, load_tables, read_json, slug, write_json
-from crm import link, quality, records
+from crm import history, link, quality, records
+from crm.analysis import analyse
+from crm.compare import compare
+from crm.insights import hide, interpret
 from crm.kpis import Model, affected, calculate
 from crm.schema import SECTIONS
+from crm.scope import attributes
 
 OLD = 30        # days without new records before the report date is questioned
 
@@ -64,8 +68,8 @@ def report_date(o, frames, questions):
     return today
 
 
-def build(run, name, sets):
-    """sets: {dataset: its CRM plan}. Writes RUN/<name>/ and returns the result."""
+def build(run, name, sets, sections=None, compared=(), keep=None):
+    """sets: {dataset: its CRM plan}. Writes RUN/<name>/ and returns the results of all steps."""
     frames, conflicts, questions, errors, logs, seen, approved, options = {}, [], [], [], [], [], {}, {}
     for ds, cfg in sets.items():
         p, o = cfg["crm"], cfg["crm"]["options"]
@@ -126,7 +130,15 @@ def build(run, name, sets):
             q["fix"] = f"{ds}.crm.link.{c}={q['fix'].split('=')[1]}"
     questions += more
     date = report_date(options, frames, questions)
-    kpis, failed = calculate(Model(frames, links, date, options))
+    M = Model(frames, links, date, options)
+    kpis, failed = calculate(M)
+    attrs = attributes(frames)
+    lost = [s for s in sections or [] if s not in frames]
+    if lost:
+        raise ValueError(f"these data have no {', '.join(lost)}; choose from {', '.join(frames)}")
+    goals = [g for g in ("descriptive", "diagnostic", "predictive", "prescriptive") if any(g in c["goals"] for c in sets.values())]
+    A = analyse(M, attrs, goals, sections)
+    C = [compare(M, attrs, x) for x in compared]
     problems, full, twins = quality.check(frames, conflicts)
     out = run / name
     for sec, f in frames.items():
@@ -136,7 +148,61 @@ def build(run, name, sets):
     write_json(out / "links.json", links)
     write_json(out / "kpis.json", kpis)
     write_json(out / "quality.json", {"problems": problems, "completeness": full, "possible_duplicates": twins, "conflicts": conflicts})
-    return publish(run, name, date, seen, kpis, problems, full, twins, links, questions, logs, errors + failed, sets)
+    show = lambda xs: [x for x in xs if not sections or x["section"] in sections]
+    for f in (out / "results").glob("crm*.json"):
+        f.unlink()                                    # an analysis that no longer runs must not leave its old result
+    results = [publish(run, name, date, seen, show(kpis), show(problems), show(full), show(twins), links, questions, logs, errors + failed, sets)]
+    more, insights = explain(run, name, A, C)
+    old = history.save(keep or out / "history", date, results[0]["data"]["files"], kpis, insights)
+    write_json(out / "analysis.json", {**A, "insights": insights, "comparisons": C, "sections": sections, "options": options, "date": date, "history": old, "attributes": sorted({a for x in attrs.values() for a in x})})
+    return results + more
+
+
+def explain(run, name, A, C):
+    """Findings, charts and tables of the four analyses, one result file per kind."""
+    ctx = {s: Context(f"crm_{a}", run, name, {}, {"columns": {}}, {}) for s, a in (("descriptive", "changes"), ("diagnostic", "causes"), ("predictive", "forecast"), ("prescriptive", "actions"))}
+    insights = interpret(A, lambda stage, text, ev, strength, cav: ctx[stage].finding(hide(text), ev, strength, cav and hide(cav), stage))
+    for s in A["series"]:
+        if sum(v is not None for v in s["values"]) > 2:
+            gone = [p for p, v in zip(s["periods"], s["values"]) if v is None]
+            ctx["descriptive"].chart("line", s["name"], "Complete periods only." + (f" Gap: amounts are {MISSED} in {', '.join(gone[:6])}." if gone else ""), x=s["periods"], unit="", series=[{"name": s["name"], "values": s["values"]}])
+            if s["left"]:
+                ctx["descriptive"].caveat(f"{s['name']}: {s['left']} confirmed sale(s) without an amount or currency are not in this trend.")
+    for p in A["parts"]:
+        s = p["splits"][0]
+        ctx["diagnostic"].chart("bar", f"{p['name']}: change from {p['before']} to {p['period']} by {s['title'].lower()}", "The parts add up to the whole change.", labels=[hide(str(k)) for k, _ in s["all"]], values=[v for _, v in s["all"]], unit="", signed=True)
+    for f in A["forecasts"]:
+        s = next(x for x in A["series"] if x["id"] == f["metric"])
+        past, pad = s["values"][-24:], [None] * (len(s["values"][-24:]) - 1)
+        ctx["predictive"].chart("line", f"{f['name']}: history and forecast", "The shaded area is the range expected about 80% of the time, from past forecast errors.", x=s["periods"][-24:] + f["periods"], unit="",
+                                series=[{"name": "Actual", "values": past + [None] * len(f["periods"])}, {"name": "Forecast", "values": pad + [past[-1]] + f["forecast"]}],
+                                band={"lo": pad + [past[-1]] + f["low"], "hi": pad + [past[-1]] + f["high"]})
+    for x in A["no_forecast"]:
+        ctx["predictive"].caveat(x)
+    out = list(ctx.items())
+    if C:
+        c = Context("crm_compare", run, name, {}, {"columns": {}}, {})
+        for x in C:
+            num = lambda v, r, few=False: "Not calculable" if v is None else (f"{v:.1f}%" if r["unit"] == "%" else fmt(v)) + (" *" if few else "")
+            two = len(x["groups"]) == 2
+            c.table(f"{x['title']}", ["KPI", *[hide(g) for g in x["groups"]], *(["Difference"] if two else [])],
+                    [[r["name"] + (f" ({r['currency']})" if r["currency"] else ""), *[num(v, r, few) for v, few in zip(r["values"], r["few"])],
+                      *([("-" if r["difference"] is None else (f"{r['difference']:+,.1f} points" if r["unit"] == "%" else ("+" if r["difference"] > 0 else "") + fmt(r["difference"])) + (f" ({r['relative']:+.0f}%)" if r["relative"] is not None else ""))] if two else [])] for r in x["rows"]])
+            for r in x["rows"]:
+                if r["difference"]:
+                    a, b = r["values"]
+                    c.finding(f"{r['name']}{' (' + r['currency'] + ')' if r['currency'] else ''}: {num(b, r)} for {hide(x['groups'][1])}, against {num(a, r)} for {hide(x['groups'][0])}.", {"values": r["values"], "difference": r["difference"], "relative": r["relative"]},
+                              "medium" if any(r["few"]) else "high", "Rests on few records." if any(r["few"]) else None, "descriptive")
+            for n in x["notes"]:
+                c.caveat(n)
+        out.append(("descriptive", c))
+    done = []
+    for stage, c in out:
+        if c.out["findings"] or c.out["tables"] or c.out["caveats"]:
+            c.out["status"], c.out["stage"] = "done", stage
+            write_json(run / name / "results" / f"{c.agent}.json", c.out)
+            done.append(c.out)
+    return done, insights
 
 
 def publish(run, name, date, seen, kpis, problems, full, twins, links, questions, logs, errors, sets):

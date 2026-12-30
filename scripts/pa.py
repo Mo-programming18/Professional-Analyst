@@ -540,11 +540,15 @@ def cmd_crm(a):
         die("there is no plan yet")
     try:
         jobs = build.grouping(read_json(run / "plan.json")["datasets"])
+        sections = [s.strip().lower() for s in (a.sections or "").split(",") if s.strip()] or None
+        if len(jobs) > 1 and a.history:
+            print("Each CRM keeps its own history in a subfolder of the folder you gave.")
         for name, sets in jobs.items():
-            out = build.build(run, name, sets)
-            L = [f"# Findings for {name}", ""] + [f"- [{f['id']}] ({f['strength']}) {f['statement']}" + (f" Caveat: {f['caveat']}" if f["caveat"] else "") for f in out["findings"]]
-            L += [f"- Error: {x}" for x in out["data"]["errors"]] + [f"- Note: {c}" for c in out["caveats"]]
-            for t in out["tables"]:
+            keep = Path(a.history) / name if a.history and len(jobs) > 1 else a.history
+            out, *more = build.build(run, name, sets, sections, a.compare or [], keep)
+            L = [f"# Findings for {name}", ""] + [f"- [{f['id']}] ({f['strength']}) {f['statement']}" + (f" Caveat: {f['caveat']}" if f["caveat"] else "") for r in [*more, out] for f in r["findings"]]
+            L += [f"- Error: {x}" for x in out["data"]["errors"]] + [f"- Note: {c}" for r in [out, *more] for c in r["caveats"]]
+            for t in [t for r in [out, *more] for t in r["tables"]]:
                 L += ["", f"{t['title']}:", " | ".join(map(str, t["columns"]))] + [" | ".join(map(str, r)) for r in t["rows"][:100]]
             (run / name / "findings.md").write_text("\n".join(L), encoding="utf-8")
             print("\n".join(L))
@@ -573,7 +577,9 @@ def main():
     p.add_argument("run"); p.add_argument("--approved", action="store_true"); p.add_argument("--workers", type=int); p.add_argument("--only")
     p = sub.add_parser("status", help="show progress"); p.add_argument("run")
     p = sub.add_parser("compare", help="compare datasets"); p.add_argument("run"); p.add_argument("--datasets"); p.add_argument("--map", action="append")
-    p = sub.add_parser("crm", help="link CRM tables and calculate CRM figures"); p.add_argument("run")
+    p = sub.add_parser("crm", help="link CRM tables, calculate CRM figures and analyse them"); p.add_argument("run")
+    p.add_argument("--sections", help="only show these sections, such as leads,sales"); p.add_argument("--compare", action="append", help="employee, source, product, plan or type (add =A,B to choose), month or year")
+    p.add_argument("--history", help="folder that keeps the results of several runs")
     p = sub.add_parser("check", help="verify written insights against the evidence"); p.add_argument("run")
     p = sub.add_parser("report", help="build the reports and the dashboard"); p.add_argument("run"); p.add_argument("--draft", action="store_true"); p.add_argument("--no-dashboard", action="store_true")
     p.add_argument("--no-points", action="store_true", help="leave single values out of the dashboard (no histogram, box or scatter plots)")

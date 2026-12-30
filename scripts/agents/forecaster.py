@@ -75,20 +75,9 @@ METHODS = {"last value": naive, "recent average": average, "straight-line drift"
            "recent level plus season": seasonal_level}
 
 
-def run(ctx):
-    freq = ctx.cfg.get("freq") or pick_freq(ctx.df[ctx.time])
-    if not freq:
-        return ctx.caveat("All dates are the same, so nothing can be forecast.")
-    t, a, m, name = ctx.target, ctx.agg(ctx.target), SEASON[freq], FREQ_NAME[freq]
-    s, info = period_table(ctx.df, ctx.time, t, a, freq)
-    v = s.values.astype(float)
+def project(v, h, m):
+    """Tries every method on held-back history and projects with the best. m is the length of a season."""
     n = len(v)
-    if n < 8:
-        return ctx.caveat(f"No forecast: only {n} complete {name}(s), and at least 8 are needed.")
-    want = int(ctx.cfg.get("horizon") or {"D": 14, "W": 8, "M": 6, "Q": 4, "Y": 2}[freq])
-    h = max(1, min(want, n // 3))
-    if h < want:
-        ctx.caveat(f"Horizon cut from {want} to {h} {name}(s): history is too short to go further.")
     starts = list(range(max(5, n - h - 11), n - h + 1))
     if n >= 2 * m + h + 1:           # give seasonal methods two full cycles where possible
         starts = [o for o in starts if o >= 2 * m] or starts
@@ -106,12 +95,32 @@ def run(ctx):
     lo, hi = f - 1.28 * sd, f + 1.28 * sd
     if (v >= 0).all():
         f, lo, hi = np.maximum(f, 0), np.maximum(lo, 0), np.maximum(hi, 0)
+    level = np.abs(v[-max(h, 4):]).mean() or 1
+    return {"method": best, "mae": mae, "f": f, "lo": lo, "hi": hi, "tests": len(starts), "error": mae[best] / level,
+            "skill": 1 - mae[best] / mae["last value"] if mae["last value"] else 0}
+
+
+def run(ctx):
+    freq = ctx.cfg.get("freq") or pick_freq(ctx.df[ctx.time])
+    if not freq:
+        return ctx.caveat("All dates are the same, so nothing can be forecast.")
+    t, a, m, name = ctx.target, ctx.agg(ctx.target), SEASON[freq], FREQ_NAME[freq]
+    s, info = period_table(ctx.df, ctx.time, t, a, freq)
+    v = s.values.astype(float)
+    n = len(v)
+    if n < 8:
+        return ctx.caveat(f"No forecast: only {n} complete {name}(s), and at least 8 are needed.")
+    want = int(ctx.cfg.get("horizon") or {"D": 14, "W": 8, "M": 6, "Q": 4, "Y": 2}[freq])
+    h = max(1, min(want, n // 3))
+    if h < want:
+        ctx.caveat(f"Horizon cut from {want} to {h} {name}(s): history is too short to go further.")
+    r = project(v, h, m)
+    best, mae, f, lo, hi = r["method"], r["mae"], r["f"], r["lo"], r["hi"]
     rate = ctx.cols[t]["role"] == "binary"
     if rate:
         f, lo, hi = np.minimum(f, 1), np.minimum(lo, 1), np.minimum(hi, 1)
     fut = [str(s.index[-1] + i + 1) for i in range(h)]
-    level = np.abs(v[-max(h, 4):]).mean() or 1
-    rel, skill = mae[best] / level, 1 - mae[best] / mae["last value"] if mae["last value"] else 0
+    rel, skill, starts = r["error"], r["skill"], range(r["tests"])
     sh, k = (pct if rate else lambda x: fmt(x, ctx.unit(t))), 100 if rate else 1
     ctx.out["data"] = {"freq": freq, "method": best, "backtest_mae": mae, "relative_error": rel, "skill_vs_last_value": skill,
                        "periods": fut, "forecast": f, "low": lo, "high": hi, "backtests": len(starts)}
