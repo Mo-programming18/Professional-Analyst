@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crm import analysis, compare, detect, history, insights, kpis, link, quality, records, scope  # noqa: E402
+from crm import analysis, compare, detect, history, insights, kpis, link, quality, rankings, records, scope  # noqa: E402
 from pacore import MISSED, infer_table, period_table, with_missed  # noqa: E402
 
 PA, FAILED = Path(__file__).with_name("pa.py"), []
@@ -405,6 +405,45 @@ def analysis_tests():
     ok("An old export does not end in false zeros", s["periods"][-1] <= "2025-07" and s["values"][-1] > 0, s["periods"][-1])
 
 
+def ranking_tests():
+    """Rankings against counts made here by hand, and what must never be ranked."""
+    M, at, *_ = studied(big())
+    C = rankings.catalogue(M, at, kpis.calculate(M)[0])
+    m, dims = {x["key"]: x for x in C["measures"]}, {d["key"] for d in C["dims"]}
+    d, src = M.frames["opportunities"], M.frames["leads"].set_index("_key")["source"]
+    want = {s: 100 * g["status"].eq("won").sum() / g["status"].isin(["won", "lost"]).sum() for s, g in d.groupby(d["lead_key"].map(src))}
+    got = rankings.rank(M, at, m["win_rate"], "source")
+    ok("Groups are ranked by the right win rate", [x["label"] for x in got] == sorted(want, key=want.get, reverse=True) and all(math.isclose(x["value"], want[x["label"]]) for x in got) and [x["rank"] for x in got] == [1, 2, 3], got)
+    s = M.frames["sales"]
+    by = s.groupby(s["created"].dt.strftime("%Y-%m"))["amount"].sum()
+    got = rankings.over_time(M, m["actual_revenue:JOD"], C["periods"]["sales"]["M"])
+    ok("Months are ranked by their revenue", all(x["value"] == by.get(x["label"], 0) for x in got) and got[0]["value"] == by[by.index < "2025-07"].max(), got[:3])
+    ok("Unfinished periods are not ranked", max(p[0] for p in C["periods"]["leads"]["M"]) == "2025-06" and set(C["periods"]["leads"]) == {"M", "Q"}, C["periods"]["leads"].keys())
+    ok("A rate is not ranked by its own result", "opportunity_status" not in m["win_rate"]["dims"] and "opportunity_status" in m["total_opportunities"]["dims"] and "customer" not in m["lead_conversion"]["dims"], m["win_rate"]["dims"])
+    ok("Names, contact details and unique texts are no groups", not any(x.split(".")[-1] in rankings.PERSONAL for x in dims) and {"owner", "customer", "activities.type", "opportunities.reason"} <= dims, dims)
+    ok("Figures of one period or already in groups are not ranked", not {"new_leads", "sales_growth", "retention", "leads_by_source"} & set(m), m.keys())
+    base = rankings.rankings(M, at, kpis.calculate(M)[0])["base"]
+    ok("A group known for too few records does not rank rates", all(rankings.sure(M, at, m[b["measure"]], b["by"]) for b in base if "by" in b) and not rankings.sure(M, at, m["win_rate"], "customer_type"))
+    M, at, *_ = studied(FILES)
+    C = rankings.catalogue(M, at, kpis.calculate(M)[0])
+    m = {x["key"]: x for x in C["measures"]}
+    got = rankings.rank(M, at, m["actual_revenue:JOD"], "customer")
+    ok("Only confirmed sales with an amount and currency are ranked, per currency", [(x["label"], x["value"]) for x in got] == [("C3", 1500), ("C1", 1000)] and [x["value"] for x in rankings.rank(M, at, m["actual_revenue:USD"], "customer")] == [200], got)
+    got = rankings.rank(M, at, m["total_leads"], "source")
+    ok("Missed is not ranked as a group", MISSED in rankings.split(M, at, "leads", "source") and [(x["label"], x["value"]) for x in got] == [("Web", 3), ("Fair", 2)], got)
+    ok("What cannot be calculated is listed with its reason, and only what could be ranked", "Average customer satisfaction" in {x["name"] for x in C["gone"]} and not any(" by " in x["name"] or "growth" in x["name"] for x in C["gone"]) and all(x["reason"] for x in C["gone"]) and not {x["name"] for x in C["gone"]} & {x["name"] for x in C["measures"]}, C["gone"])
+    ok("Single values keep their currency and confirmed sales only", {"sales.amount:JOD", "sales.amount:USD", "customers.age"} <= {v["key"] for v in C["values"]} and next(v for v in C["values"] if v["section"] == "sales")["only"] == "confirmed", C["values"])
+    ok("Equal values share a rank", [x["rank"] for x in rankings.order([{"label": k, "value": v} for k, v in (("a", 1), ("b", 3), ("c", 3), ("d", 2))])] == [1, 1, 3, 4])
+    ok("What a ranking leaves out is counted", m["actual_revenue:JOD"]["left"] == 2, m["actual_revenue:JOD"])
+    M, at, *_ = studied({**FILES, "sales orders": ORDERS.replace("2025-05-11", "2025-05-20")})
+    p = rankings.catalogue(M, at, kpis.calculate(M)[0])["periods"]["sales"]
+    got = {x["label"]: x["value"] for x in rankings.over_time(M, m["actual_revenue:JOD"], p["W"])}
+    ok("A week with a missing amount is not ranked, a week without sales is 0", got.get("2025-05-12/2025-05-18") == 0 and "2025-05-19/2025-05-25" not in got, got)
+    M, at, *_ = studied({"leads": "Lead ID|Full Name\n1|A\n2|B"})
+    C = rankings.rankings(M, at, kpis.calculate(M)[0])
+    ok("Data without groups, numbers or dates give an empty catalogue, not an error", not C["dims"] and not C["values"] and not C["periods"] and not C["base"], C)
+
+
 def compare_tests():
     M, at, *_ = studied(big())
     R = lambda text: {(r["id"], r["currency"]): r for r in compare.compare(M, at, text)["rows"]}
@@ -449,11 +488,24 @@ const b64 = async b => { let s = ''; for (const x of new Uint8Array(await b.arra
 try {
   out.check = document.body.dataset.check;
   out.kpis = CASES.map(f => Object.fromEntries(C.kpis(C.scope(f)).map(k => [key(k), [k.value, k.state, k.left_out]])));
+  const K = C.ranks, flat = r => r.map(x => [x.label, x.value, x.rank, x.n]);
+  out.ranks = CASES.map(f => { const sc = C.scope(f), o = {}; for (const m of K.measures) { for (const d of m.dims) o[m.key + '|' + d] = flat(K.rank(m, d, sc).list); for (const q in K.periods[m.section] || {}) o[m.key + '@' + q] = flat(K.order(K.overTime(m, K.spans(m.section, q, f), sc).filter(x => x.value != null))); } return o; });
   out.pages = {};
-  for (const p of ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'insights', 'records', 'compare', 'builder', 'quality', 'history']) for (const f of [{}, CASES[0]]) { await at({p, f}); const t = document.getElementById('view').innerText; out.pages[p + (f.source ? '+' : '')] = [document.body.dataset.failed, /NaN|undefined|\[object/.test(t), document.documentElement.scrollWidth <= innerWidth]; }
+  for (const p of ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'rankings', 'insights', 'records', 'compare', 'builder', 'quality', 'history']) for (const f of [{}, CASES[0]]) { await at({p, f}); const t = document.getElementById('view').innerText; out.pages[p + (f.source ? '+' : '')] = [document.body.dataset.failed, /NaN|undefined|\[object/.test(t), document.documentElement.scrollWidth <= innerWidth]; }
   out.missed = (await at({p: 'records', f: {}, d: {s: 'opportunities'}}), document.getElementById('view').innerText);
   await at({p: 'leads', f: CASES[0]}); await press('.tile', 'Total leads'); out.drill = [document.getElementById('view').innerText.match(/(\d+) records?\. Select/)?.[1], C.scope(CASES[0]).rows.leads.length, JSON.parse(decodeURIComponent(location.hash.slice(1))).f];
   $$('tr.go')[0].click(); await wait(60); out.detail = $$('dt').length; out.bad = !!window.HACKED || $$('#view img').length > 0;
+  await at({p: 'rankings', f: {}}); out.rank = {}; const V = () => document.getElementById('view').innerText, bad = [], pick = (l, v) => { const s = $$(`select[aria-label="${l}"]`)[0]; if (!s) return false; s.value = v; s.dispatchEvent(new Event('change')); return true; };
+  const look = w => { if (document.body.dataset.failed || /NaN|undefined|\[object/.test(V())) bad.push([w, document.body.dataset.failed, V().match(/.*(NaN|undefined|\[object).*/)?.[0]]); };
+  let seen = 0; for (const m of [...$$('select[aria-label=Measure] option')].map(o => o.value)) { pick('Measure', m); for (const d of $$('select[aria-label="Rank by"] option').map(o => o.value).slice(0, 4)) { pick('Rank by', d); seen++; look(m + ' by ' + d); } for (const q of $$('select[aria-label=Period] option').map(o => o.value)) { pick('Period', q); look(m + ' per ' + q); } }
+  for (const v of $$('select[aria-label=Value] option').map(o => o.value)) { pick('Value', v); look(v); }
+  out.rank.bad = bad.slice(0, 5); out.rank.seen = seen;
+  pick('Measure', 'total_leads'); pick('Rank by', 'source'); pick('Show groups', 'top'); pick('How many groups', '3'); const G = () => $$('h3').find(h => h.textContent.startsWith('Full ranking')).parentNode, names = () => [...G().querySelectorAll('tbody tr')].map(r => r.children[1].textContent), H = () => $$('.part~.cards h3').map(h => h.textContent);
+  out.rank.top = [H().some(h => h.startsWith('Highest') && h.includes('by lead source')), H().some(h => h.startsWith('Lowest') && h.includes('by lead source'))]; const a1 = names(); [...G().querySelectorAll('th button')][2].click(); [...G().querySelectorAll('th button')][2].click(); out.rank.sort = [a1, names()];
+  pick('Fewest records per group', '100'); out.rank.least = /Under 100 records, so not ranked/.test(V()); pick('Fewest records per group', '1'); pick('Against', 'best'); out.rank.best = /against the highest group, Web/.test(V());
+  const box = $$('.pick').find(d => d.textContent.startsWith('Compare groups')), one = [...box.querySelectorAll('input')]; one[0].click(); await wait(20); out.rank.groups = [one.length, $$('.pick').find(d => d.textContent.startsWith('Compare groups')).querySelectorAll('input:checked').length];
+  G().querySelector('tbody a').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true})); await wait(60); out.rank.open = [V().match(/(\d+) records?\. Select/)?.[1], /Total leads for Web/.test(V())]; history.back(); await wait(80); out.rank.back = $$('select[aria-label=Measure]')[0]?.value;
+  await at({p: 'rankings', f: {sec: 'leads'}}); out.rank.section = $$('select[aria-label=Measure] optgroup').map(o => o.label); await at({p: 'rankings', f: {from: '1990-01-01', to: '1990-02-01'}}); look('no records'); for (const s in C.S) { await at({p: 'rankings', f: {sec: s}}); look('section ' + s); } out.rank.none = bad.length;
   await at({p: 'leads', f: {}}); const n = $$('.tile').length, first = $$('.tile span')[0].textContent; await press('button', 'Customize'); $$('.edit button').find(b => b.textContent === 'Hide').click(); await wait(60); $$('.edit button').find(b => b.textContent === '▶').click(); await wait(60);
   window.prompt = () => 'Mine'; await press('button', 'Save as a layout'); out.layout = [n, $$('.tile').length, first, $$('.tile span')[0].textContent, Object.keys(JSON.parse(localStorage.getItem('pa-crm-dashboard') || '{}').layouts || {})];
   await press('button', 'Done'); await at({p: 'builder', f: CASES[0]}); window.prompt = () => 'Web report'; await press('button', 'Save report'); await press('button', 'New report'); const s = $$('select').find(x => [...x.options].some(o => o.value === 'Web report')); await at({p: 'builder', f: {}}); const s2 = $$('select').find(x => [...x.options].some(o => o.value === 'Web report')); s2.value = 'Web report'; s2.dispatchEvent(new Event('change')); await wait(80); out.report = [document.querySelector('#preview h3').textContent, JSON.parse(decodeURIComponent(location.hash.slice(1))).f];
@@ -514,8 +566,28 @@ def dashboard_part(name, files, cases):
                 if state != k["state"] or left != k["left_out"] or (v is None) != (k["value"] is None) or (v is not None and not math.isclose(v, k["value"], rel_tol=1e-9, abs_tol=1e-9)):
                     bad.append((k["id"], k["value"], v, k["state"], state, k["left_out"], left))
             ok(f"{name}: filtered figures agree for {c}", not bad, bad[:4])
+        R = A["rankings"]
+        for c, got in zip(cases, r["ranks"]):
+            every, some, wrong, pairs = scope.subset(M, at, c.get("where")), scope.subset(M, at, **c), [], 0
+            same = lambda a, b: len(a) == len(b) and all(x[0] == y["label"] and x[2:] == [y["rank"], y["n"]] and math.isclose(x[1], y["value"], rel_tol=1e-9, abs_tol=1e-9) for x, y in zip(a, b))
+            for m in R["measures"]:
+                for d in m["dims"]:
+                    pairs += 1
+                    if not same(got[f"{m['key']}|{d}"], py := rankings.rank(some, at, m, d)):
+                        wrong.append((m["key"], d, got[f"{m['key']}|{d}"][:2], py[:2]))
+                for q, ps in R["periods"].get(m["section"], {}).items():
+                    pairs += 1
+                    ps = [p for p in ps if p[1] >= c.get("start", "") and p[2] <= str(pd.Timestamp(c.get("end", "2200-01-01")).date() + pd.Timedelta(days=1))]
+                    if not same(got[f"{m['key']}@{q}"], py := rankings.over_time(every, m, ps)):
+                        wrong.append((m["key"], q, got[f"{m['key']}@{q}"][:2], py[:2]))
+            ok(f"{name}: all {pairs} rankings agree with Python for {c}", pairs > 50 and not wrong, wrong[:3])
         if "error" in r:
             return
+        x = r["rank"]
+        ok(f"{name}: every measure, group, period and value of the rankings page is drawn", not x["bad"] and x["none"] == 0 and x["seen"] > 20, x)
+        ok(f"{name}: rankings can be limited, sorted and compared", x["top"] == [True, False] and x["sort"][1] == x["sort"][0][::-1] and x["best"] and x["groups"][1] == x["groups"][0] - 1 and x["section"] == ["Leads"], x)
+        ok(f"{name}: small groups can be left out and say so", x["least"] or name != "Small CRM", x)
+        ok(f"{name}: a place in a ranking opens its records and the choice stays", int(x["open"][0]) == sum("Web" in v for v in at["leads"]["source"]) and x["open"][1] and x["back"] == "total_leads", x)
         wrong = {p: v for p, v in r["pages"].items() if v != ["", False, True]}
         ok(f"{name}: every page is drawn, with and without filters", len(r["pages"]) > 12 and not wrong, wrong)
         ok(f"{name}: a KPI opens exactly its records and keeps the filters", int(r["drill"][0].replace(",", "")) == r["drill"][1] and r["drill"][2] == json.loads(js)[0], r["drill"])
@@ -550,7 +622,7 @@ def fair_tests():
     ok("A quotation belongs to the employee of its deal", MISSED not in v, v[:5])
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, compare_tests, history_tests, fair_tests, dashboard_tests, dashboard_big_tests, pipeline_tests, flat_tests]
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, ranking_tests, compare_tests, history_tests, fair_tests, dashboard_tests, dashboard_big_tests, pipeline_tests, flat_tests]
 
 
 def main(only=()):
