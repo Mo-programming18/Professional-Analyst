@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crm import detect, records  # noqa: E402
+from crm import detect, link, records  # noqa: E402
 from pacore import MISSED, infer_table, period_table, with_missed  # noqa: E402
 
 PA, FAILED = Path(__file__).with_name("pa.py"), []
@@ -39,6 +39,15 @@ def read(name, text, **settings):
     p = detect.propose(name, df, profile, o, lambda: raw)
     frames = {s: records.frame(name, df, raw, s, e, o) for s, e in p["sections"].items()}
     return p, records.split_flat(frames, p["sections"]) if len(frames) > 1 else frames
+
+
+def linked(tables, approved=None):
+    frames, conflicts = {}, []
+    for name, text in tables.items():
+        for s, f in read(name, text)[1].items():
+            frames[s], c, _ = records.collapse(f, s)
+            conflicts += c
+    return (frames, *link.connect(frames, conflicts, approved or {}))
 
 
 LEADS = """Lead ID|Full Name|Lead Status|Lead Source|Email|Phone|Creation Date
@@ -173,7 +182,23 @@ C|Qualified|Fair|Small|Proposal|100|JOD"""
     ok("Rows of a flat table stay linked", f["opportunities"]["lead"].tolist() == f["leads"]["_key"].iloc[[0, 2]].tolist(), f["opportunities"].to_dict("list"))
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests]
+def link_tests():
+    F, L, Q = linked(FILES)
+    by = {(x["from"], x["ref"]): x for x in L}
+    x = by["opportunities", "lead"]
+    ok("Links count matched, unmatched and empty", (x["matched"], x["unmatched"], x["empty"], x["used"]) == (5, 1, 1, True), x)
+    ok("One lead can have several opportunities", (F["opportunities"]["lead_key"] == "002").sum() == 2)
+    F, L, Q = linked({"leads": LEADS.replace("\n00", "\n"), "opportunities": DEALS})
+    ok("001 and 1 are different IDs", F["opportunities"]["lead_key"].isna().all() and any("not linked" in q["text"] for q in Q), Q)
+    F, _, Q = linked({"leads": LEADS, "customers": CUSTOMERS})
+    ok("A shared email is suggested, not used", F["leads"]["customer_key"].isna().all() and any("share an email" in q["text"] for q in Q), Q)
+    F, _, _ = linked({"leads": LEADS, "customers": CUSTOMERS}, {("leads", "email"): ("customers", "email")})
+    ok("An approved email link is used", F["leads"]["customer_key"].tolist()[0] == "C1" and F["leads"]["customer_key"].notna().sum() == 1, F["leads"]["customer_key"].tolist())
+    F, L, _ = linked({"leads": LEADS, "customers": CUSTOMERS}, {("leads", "name"): ("customers", "name")})
+    ok("A name shared by two people never links", F["leads"]["customer_key"].isna().all() and L[-1]["ambiguous"] == 2, L)
+
+
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests]
 
 
 def main(only=()):
