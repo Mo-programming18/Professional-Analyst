@@ -1,6 +1,6 @@
 ---
 name: professional-analyst
-description: ProfessionalAnalyst, an interactive multi-agent data analysis system. Profiles, cleans, explores and analyses one or many datasets in parallel (what happened, why, what next, what to do), runs statistical tests, then delivers checked reports and an interactive dashboard with charts, insights and recommendations, as HTML, PDF or Excel. It also recognises CRM exports and calculates lead, opportunity, customer, activity, quotation, sales and subscription figures. Use it whenever the user gives data files (CSV, Excel, SPSS .sav/.zsav/.por, JSON, SQLite, Parquet) and wants analysis, survey results, frequencies, cross-tabulations, correlations, t-tests, ANOVA or chi-square, insights, trends, causes, forecasts, churn or A/B test results, segments, data cleaning, a data quality check, a comparison of datasets, a CRM, pipeline, lead conversion, win rate or retention analysis, a dashboard or a report, even if they only say "look at this data" or "what does this file tell us". Also use it when they mention ProfessionalAnalyst or "analyst agents". Not for simply editing a spreadsheet, looking up one cell, or writing SQL.
+description: ProfessionalAnalyst, a multi-agent data analysis system. Profiles, cleans and analyses one or many datasets in parallel (what happened, why, what next, what to do), runs statistical tests, then delivers checked reports and interactive dashboards with insights and recommendations, as HTML, PDF or Excel. It also recognises CRM exports and builds a multi-page CRM dashboard for leads, deals, customers, activities, quotations, sales and subscriptions. Use it whenever the user gives data files (CSV, Excel, SPSS, JSON, SQLite, Parquet) and wants analysis, survey results, cross-tabulations, correlations, t-tests, ANOVA or chi-square, trends, causes, forecasts, churn or A/B test results, segments, data cleaning or a quality check, a comparison, a pipeline, lead conversion, win rate or retention analysis, a dashboard or a report, even if they only say "look at this data". Also use it when they mention ProfessionalAnalyst or "analyst agents". Not for simply editing a spreadsheet, looking up one cell, or writing SQL.
 ---
 
 # ProfessionalAnalyst
@@ -55,7 +55,7 @@ Independent agents run at once, within and across datasets, and the number of wo
 
 Compare only if the user asked for it: `PA compare <run> [--datasets a,b] [--map a.col=b.col]`. Repeat it after any re-run of those datasets.
 
-**CRM data:** if `profile` printed `CRM` lines, read `references/crm.md` now, and after `run` call `PA crm <run>`. It links the tables and adds a CRM report.
+**CRM data:** if `profile` printed `CRM` lines, read `references/crm.md` now, and after `run` call `PA crm <run>`. It links the tables, analyses each CRM section and adds a CRM report and a multi-page CRM dashboard.
 
 ### 5. Interpret
 Each dataset has a `<run>/<dataset>/findings.md` with numbered findings. The plan's "Claude team" line says how many interpreters to use:

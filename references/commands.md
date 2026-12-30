@@ -7,9 +7,9 @@
 | `run RUN --approved [--only a,b] [--workers N]` | Run the plan. Exit code 3 means an agent failed. |
 | `status RUN` | Progress in text. `RUN/progress.html` is the live page. |
 | `compare RUN [--datasets a,b] [--map a.col=b.col]` | Compare datasets after a run. |
-| `crm RUN` | After a run, link CRM tables and calculate CRM figures. Settings: `references/crm.md`. |
+| `crm RUN [--sections a,b] [--compare employee] [--history FOLDER]` | After a run, link CRM tables, calculate CRM figures and analyse them. Settings: `references/crm.md`. |
 | `check RUN` | Test figures, dates, direction words and citations against the evidence. Exit code 2 means something needs fixing. |
-| `report RUN [--draft] [--no-dashboard] [--no-points]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. `--no-points` keeps single rows out of the dashboard, which removes its histogram, box and scatter plots. |
+| `report RUN [--draft] [--no-dashboard] [--no-points] [--contacts]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. `--no-points` keeps single rows out of the dashboard, which removes its histogram, box and scatter plots. `--contacts` adds emails, phones, addresses and notes to the CRM dashboard. |
 | `export RUN [--formats pdf,xlsx]` | Save the finished reports and dashboard as PDF and Excel. PDF needs Chrome, Edge or Chromium; `PA_BROWSER` can hold its path. |
 | `agents [RUN]` | List agents, including the run's custom ones. |
 
@@ -58,6 +58,6 @@ Unless `tests` is set, p values are corrected for the number of tests (Benjamini
 RUN/plan.md, plan.json, status.json, progress.html
 RUN/<dataset>/profile.json, clean.csv, clean_codes.sav (SPSS only), findings.md, insights.json, results/<agent>.json
 RUN/comparison/findings.md, insights.json
-RUN/crm/mapping.json, links.json, kpis.json, quality.json, findings.md, insights.json, records/*.pkl
-RUN/reports/dashboard.html, *.html, *.md; after export: *.pdf, analysis.xlsx
+RUN/crm/mapping.json, links.json, kpis.json, quality.json, analysis.json, findings.md, insights.json, records/*.pkl, history/*.json
+RUN/reports/dashboard.html, crm-dashboard.html, *.html, *.md; after export: *.pdf, analysis.xlsx
 ```

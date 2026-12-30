@@ -499,6 +499,9 @@ def dashboard_part(name, files, cases):
         r = json.loads(base64.b64decode(m[1]))
         ok(f"{name}: every step worked", "error" not in r, r.get("error"))
         ok(f"{name}: browser and Python agree on every figure", r["check"] == "ok", r["check"])
+        if name == "Small CRM":
+            pa("report", tmp / "run", "--draft", "--contacts")
+            ok("Contact details are included only on request", "a@x.com" in page.read_text(encoding="utf-8"))
         frames = {f.stem: pd.read_pickle(f) for f in (tmp / "run" / "crm" / "records").glob("*.pkl")}
         A = json.loads((tmp / "run" / "crm" / "analysis.json").read_text(encoding="utf-8"))
         M, at = kpis.Model(frames, json.loads((tmp / "run" / "crm" / "links.json").read_text(encoding="utf-8")), DAY, A["options"]), scope.attributes(frames)
@@ -539,6 +542,7 @@ def dashboard_big_tests():
 
 
 def fair_tests():
+    ok("One record is described in the singular", analysis.one("{n} open deals are past their expected closing date.") == "{n} open deal is past its expected closing date.")
     M, at, *_ = studied(big())
     c = compare.compare(M, at, "type")
     ok("Rates are not compared by a type that only won deals have", not any(r["id"] in ("win_rate", "lead_conversion") for r in c["rows"]) and any("Win rate is not compared" in n for n in c["notes"]), c["notes"])

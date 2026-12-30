@@ -1,4 +1,6 @@
 """The four analyses of linked CRM records: what changed, where and why, what may come, what to do. Returns data; draws nothing."""
+import re
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -260,6 +262,13 @@ def forecasts(S):
     return out, why
 
 
+def one(text):
+    """'{n} open deals are past their date' for a single record."""
+    for a, b in ((r"activities", "activity"), (r"opportunities", "opportunity"), (r"(lead|deal|quotation|sale|subscription|request|customer|ticket)s", r"\1"), ("are", "is"), ("have", "has"), ("their", "its")):
+        text = re.sub(rf"\b{a}\b", b, text, count=1)
+    return text
+
+
 def issues(M, attrs):
     """Facts that call for an action. Each one names its records; nothing here is estimated."""
     out, F, day, soon = [], M.frames, M.date, M.date + pd.Timedelta(days=SOON)
@@ -273,7 +282,7 @@ def issues(M, attrs):
         n = len(hit)
         most = f" Most belong to {who.index[0]} ({int(who.iloc[0])} of {n})." if len(who) > 1 and who.iloc[0] >= max(3, .4 * n) else ""
         amount = {c: float(x) for c, x in hit.groupby("amount_cur")["amount"].sum().items()} if "amount" in hit else {}
-        out.append({"id": id, "section": sec, "kind": kind, "count": n, "base": int(k.get("base", len(f))), "amount": amount, "text": text.format(n=n) + most, "why": why, "action": action, "ids": hit["_key"].tolist(),
+        out.append({"id": id, "section": sec, "kind": kind, "count": n, "base": int(k.get("base", len(f))), "amount": amount, "text": (one(text) if n == 1 else text).format(n=n) + most, "why": why, "action": action, "ids": hit["_key"].tolist(),
                     "owner": str(who.index[0]) if len(who) else None})
     has = lambda s, *c: s in F and set(c) <= set(F[s])
     if has("activities", "status", "due"):
