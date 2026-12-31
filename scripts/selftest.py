@@ -1,4 +1,4 @@
-"""Runs the whole pipeline on generated data whose right answers are known.  python selftest.py"""
+"""Runs the whole pipeline on generated data whose right answers are known.  python selftest.py [main spss dashboard crm]"""
 import json, math, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -140,9 +140,137 @@ def spss_part():
         spss_tests(Path(tmp))
 
 
-def main():
+def payload(f):
+    return json.loads(f.read_text(encoding="utf-8").split('type="application/json">', 1)[1].split("</script>", 1)[0])
+
+
+def figure_tests():
+    """Small cases that can be checked by hand."""
+    import dataquality, rankings
+    from agents import forecaster
+    from pacore import modes
+    ok("The mode is the most frequent value", modes(pd.Series([1, 2, 2, None])) == {"values": [2.0], "count": 2, "tied": 1})
+    ok("Without a repeated value there is no mode", modes(pd.Series([1, 2, 3]))["values"] == [])
+    m = modes(pd.Series([1, 1, 2, 2, 3, 3, 4, 4]))
+    ok("At most three tied modes are listed, and all are counted", m["values"] == [1, 2, 3] and m["tied"] == 4, m)
+    d = pd.DataFrame({"v": [50, 50, *range(1, 24)], "g": ["a"] * 25, "id": [f"K{i}" for i in range(25)]})
+    M = [{"name": "v", "col": "v", "unit": ""}]
+    x = rankings.records(d, range(1, 26), M, ["g"])[0]
+    ok("Equal records share a rank and the next one is skipped", [i[0] for i in x["top"]["items"][:3]] == [1, 1, 3] and x["top"]["items"][2][2] == 23, x["top"]["items"][:3])
+    ok("The lowest records come lowest first", [i[2] for i in x["bottom"]["items"][:2]] == [1, 2] and x["bottom"]["items"][0][1] == 3, x["bottom"]["items"][:2])
+    ok("IDs are left out unless asked for", "K0" not in str(x) and "K0" in str(rankings.records(d, range(1, 26), M, ["g"], ["id"])))
+    few = rankings.records(d.head(19), range(1, 20), M, ["g"])[0]
+    ok("Nineteen rows give a reason and no ranking", "Only 19 rows" in few["why"] and "top" not in few, few)
+    col = {"type": "number", "role": "measure", "unique": 9}
+    prof = {"rows": 50, "duplicates": 5, "issues": [], "columns": {"a": {**col, "missing": 12, "unparsed": 2, "outliers": 30}, "b": {**col, "missing": 0}}, "suspicious": [{"columns": ["b"], "count": 3}]}
+    q = dataquality.summary(prof, {}, {}, [])      # 100 cells, 10 empty, 2 unreadable, 3 impossible, 5 copies in 50 rows
+    ok("The quality score equals a hand calculation", math.isclose(q["score"], (.9 + .9 + (1 - 5 / 90)) / 3), q["score"])
+    ok("Outliers do not lower the score", dataquality.summary({**prof, "columns": {**prof["columns"], "a": {**col, "missing": 12, "unparsed": 2}}}, {}, {}, [])["score"] == q["score"])
+    ok("Values the user accepted count as valid", dataquality.summary(prof, {"cleaning": {"accept": ["b"]}}, {}, [])["invalid"] == 0)
+    ok("A very small file gets no score", dataquality.summary({**prof, "rows": 19}, {}, {}, [])["score"] is None)
+    v = np.random.default_rng(2).normal(100, 9, 40)
+    w = v.copy()
+    w[-1] = 1e6
+    a, b = (forecaster.past(z, 4, 12, "recent level plus season", 8) for z in (v, w))
+    ok("Past forecasts never see the period they predict or a later one", len(a) == 11 and a == b, (a[-1], b[-1]))
+
+
+PROBE = """<script>addEventListener('load', () => setTimeout(() => {
+  const q = s => [...document.querySelectorAll(s)], rows = () => q('#category-ranking tbody tr').map(r => [...r.cells].map(c => c.textContent));
+  const choose = (name, value) => { const s = q('#filters label').find(l => l.firstChild.textContent === name).querySelector('select'); s.value = [...s.options].find(o => o.textContent === value).value; s.dispatchEvent(new Event('change')); };
+  const o = {sections: q('#view > section').map(s => s.id), details: q('details,[role=tab]').length, broken: q('.broken').map(e => e.textContent), hacked: window.HACKED ?? null,
+    dead: q('a[href^="#"]').filter(a => !document.getElementById(decodeURIComponent(a.hash.slice(1)))).map(a => a.hash), empty: q('.card .chart').filter(c => !c.querySelector('svg')).map(c => c.parentNode.textContent.slice(0, 60)),
+    none: q('.none[data-kind]').map(e => [e.dataset.kind, e.textContent]), bad: document.body.innerText.match(/NaN|undefined|\\[object/g) || [], wide: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+  if (CASE) { o.all = rows(); choose(...CASE); o.some = rows(); }
+  const d = document.createElement('pre'); d.id = 'probe'; d.textContent = 'PROBE' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))) + '-END'; document.body.append(d);
+}, 300))</script></body>"""
+
+
+def look(page, tmp, case=None, width=1300):
+    """Opens a page in a real browser and reports what is on it."""
+    import base64, export
+    tag = f"{page.parents[2].name}-{page.stem}-{width}"
+    probe = tmp / f"{tag}.html"
+    probe.write_text(page.read_text(encoding="utf-8").replace("</body>", PROBE.replace("CASE", json.dumps(case))), encoding="utf-8")
+    dom = subprocess.run([export.browser(), "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={tmp / ('b-' + tag)}", f"--window-size={width},900", "--virtual-time-budget=5000", "--dump-dom", probe.as_uri()],
+                         capture_output=True, text=True, encoding="utf-8", timeout=90).stdout
+    m = re.search(r'id="probe">PROBE(.+?)-END', dom)
+    return json.loads(base64.b64decode(m[1])) if m else {"broken": ["the page did not answer: " + dom[-300:]]}
+
+
+SECTIONS = ["overview", "descriptive", "diagnostic", "predictive", "prescriptive", "ranking", "quality", "insights", "export"]
+
+
+def dashboard_part():
+    import export
+    figure_tests()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        r, n = np.random.default_rng(3), 900
+        visits, plan = r.normal(50, 12, n).round(), r.choice(["Basic", "Plus", "Pro"], n, p=[.5, .3, .2])
+        d = pd.DataFrame({"member_id": [f"M{i:04}" for i in range(n)], "day": pd.date_range("2022-01-03", periods=n, freq="28h"), "plan": plan, "city": r.choice(["Amman", "Irbid", "Zarqa", "Aqaba"], n), "visits": visits,
+                          "sales": (20 + 1.5 * visits - 22 * (plan == "Plus") + r.normal(0, 9, n)).round(2)})
+        d.to_csv(tmp / "full.csv", index=False)
+        pd.DataFrame({"name": ["a", "<img src=x onerror=window.HACKED=1></script>", "c"], "score": [1, 2, 2]}).to_csv(tmp / "tiny.csv", index=False)
+        def make_run(ds, *plan, report=()):
+            run = tmp / ds / "run"
+            run.parent.mkdir()
+            pa("profile", tmp / f"{ds.split('-')[0]}.csv", "--out", run)
+            pa("plan", run, *plan)
+            pa("run", run, "--approved")
+            pa("report", run, "--draft", *report)
+            return run
+        with ThreadPoolExecutor(3) as ex:
+            full, tiny, only = [j.result() for j in [ex.submit(make_run, "full", "--set", "full.target=sales", "--set", "full.agg.sales=sum"), ex.submit(make_run, "tiny"),
+                                                     ex.submit(make_run, "full-only", "--goals", "descriptive")]]
+        page = lambda run: run / "reports" / "dashboard.html"
+        s = payload(page(full))["set"]
+        ok("All four types of analysis are tried by default", set(s["goals"]) >= {"descriptive", "diagnostic", "predictive", "prescriptive"}, s["goals"])
+        x = next(x for x in s["numeric"] if x["name"] == "sales")
+        ok("The statistical summary matches pandas", all(math.isclose(x[k], getattr(d.sales, f)(), rel_tol=1e-9) for k, f in (("mean", "mean"), ("median", "median"), ("std", "std"), ("min", "min"), ("max", "max"), ("total", "sum"))), x)
+        f = next(f for f in s["frequencies"] if f["name"] == "plan")
+        ok("Frequencies match pandas", {v: k for v, k, _ in f["values"]} == d.plan.value_counts().to_dict(), f)
+        k, c = np.polyfit(d.visits, d.sales, 1)
+        ok("The regression line matches numpy", math.isclose(s["line"]["slope"], k, rel_tol=1e-6) and math.isclose(s["line"]["intercept"], c, rel_tol=1e-6), s["line"]["slope"])
+        ok("The model is judged on rows it never saw", s["test"]["of"] == n - int(.8 * n) and len(s["test"]["actual"]) == s["test"]["of"], s["test"]["of"])
+        g = d.groupby("plan").sales.agg(["mean", "count"])
+        o = next(o for o in s["options"] if o["dim"] == "plan")
+        ok("The scenario gap equals a hand calculation", o["segment"] == "Plus" and math.isclose(o["gap"], (d.sales.mean() - g.loc["Plus", "mean"]) * g.loc["Plus", "count"], rel_tol=1e-9), o)
+        top = next(r for r in s["ranks"]["records"] if r["measure"] == "sales")["top"]["items"][0]
+        ok("The top record points to its row in the source", d.sales[top[1] - 1] == d.sales.max() == top[2], top)
+        ok("The dashboard names no record", "M0" not in page(full).read_text(encoding="utf-8"))
+        st = payload(page(tiny))["set"]["state"]
+        ok("What the data cannot support gives its reason", all(st[k]["kind"] == "impossible" for k in ("trend", "why", "forecast", "model")) and "Only 3 rows" in st["forecast"]["why"], st)
+        st = payload(page(only))["set"]["state"]
+        ok("What was not asked for is told apart", all(st[k]["kind"] == "not_requested" for k in ("why", "forecast", "model", "actions")), st)
+        z = json.loads((full / "full" / "results" / "modeler.json").read_text(encoding="utf-8"))
+        ok("Values kept for drawing are not accepted as evidence", "page" in z and "actual" not in json.dumps(z["data"]))
+        if export.browser():
+            with ThreadPoolExecutor(3) as ex:
+                a, b, c, e = [j.result() for j in [ex.submit(look, page(full), tmp, ["city", "Amman"]), ex.submit(look, page(tiny), tmp), ex.submit(look, page(only), tmp), ex.submit(look, page(full), tmp, None, 520)]]
+            for name, v in (("full", a), ("tiny", b), ("descriptive only", c), ("narrow", e)):
+                ok(f"The {name} page shows every section, open and unbroken", v.get("sections") == SECTIONS and not (v["details"] or v["broken"] or v["dead"] or v["empty"] or v["bad"]) and v["wide"] <= 0, v)
+            ok("Text in the data never runs", b.get("hacked", 1) is None)
+            ok("Reasons are shown on the page", any(k == "impossible" and "Only 3 rows" in t for k, t in b.get("none", [])) and any(k == "not_requested" for k, _ in c.get("none", [])), b.get("none"))
+            def ranked(d):
+                t = d.groupby("plan").sales.agg(["sum", "count"]).sort_values("sum", ascending=False)
+                return [[str(i), p, r["sum"], f"{int(r['count']):,}"] for i, (p, r) in enumerate(t.iterrows(), 1)]
+            same = lambda got, want: len(got) == len(want) and all(g[:2] == w[:2] and abs(float(g[2].replace(",", "")) - w[2]) <= .51 and g[3] == w[3] for g, w in zip(got, want))
+            ok("The page ranks categories like pandas", same(a.get("all", []), ranked(d)), (a.get("all"), ranked(d)))
+            ok("The ranking follows the filters", same(a.get("some", []), ranked(d[d.city == "Amman"])), (a.get("some"), ranked(d[d.city == "Amman"])))
+        else:
+            print("SKIP  Dashboard in a browser: no Chrome, Edge or Chromium found")
+        pa("report", full, "--draft", "--ids")
+        s = payload(page(full))["set"]["ranks"]
+        ok("IDs are shown on request", s["ids"] == ["member_id"] and s["records"][0]["top"]["items"][0][5][0].startswith("M0"), s["ids"])
+
+
+def main(only=()):
+    parts = {"main": main_part, "spss": spss_part, "dashboard": dashboard_part, "crm": lambda: FAILED.extend(selftest_crm.main())}
+    if set(only) - set(parts):
+        sys.exit(f"error: choose from {', '.join(parts)}")
     with ThreadPoolExecutor(3) as ex:
-        jobs = [ex.submit(spss_part), ex.submit(main_part), ex.submit(lambda: FAILED.extend(selftest_crm.main()))]
+        jobs = [ex.submit(f) for k, f in parts.items() if not only or k in only]
     for j in jobs:
         if j.exception():
             FAILED.append(f"{type(j.exception()).__name__}: {j.exception()}")
@@ -221,26 +349,28 @@ def main_part():
             ok("Comparison finds the higher branch", "revenue is higher in branch" in c.result(), c.result()[:300])
             r.result()
             ok("Comparison shows growth", " vs 2024-12 to 2025-11: " in c.result(), c.result()[:400])
-        html = (run / "reports" / "dashboard.html").read_text(encoding="utf-8")
-        sets = {s["name"]: s for s in json.loads(html.split('type="application/json">', 1)[1].split("</script>", 1)[0])["sets"]}
+        names = {"sales", "branch", "test", "noise", "ragged", "odd"}
+        load = lambda ds: payload(run / "reports" / (f"{ds}-dashboard.html" if ds else "dashboard.html"))
+        html = (run / "reports" / "sales-dashboard.html").read_text(encoding="utf-8")
+        sets = {ds: load(ds)["set"] for ds in names if (run / "reports" / f"{ds}-dashboard.html").exists()}
         s = sets["sales"]
         i, k = [m["name"] for m in s["measures"]].index("revenue"), [d["name"] for d in s["dims"]].index("region")
         north, first, c = s["dims"][k]["values"].index("North"), s["time"]["periods"].index("2025-01"), s["cells"]
         got = sum(v for v, d, p in zip(c["s"][i], c["d"][k], c["p"]) if d == north and p >= first)
         ok("Dashboard totals are exact, also when filtered", abs(sum(c["s"][i]) - truth["revenue"]) < .01 and abs(got - truth["north25"]) < .01, (got, truth["north25"]))
-        ok("Every dataset has a dashboard tab", set(sets) == {"sales", "branch", "test", "noise", "ragged", "odd"}, set(sets))
+        ok("Every dataset has its own dashboard page, and one page links them", set(sets) == names and {n["name"] for n in load("")["nav"]} == names, set(sets))
         ok("The dashboard is offline and holds no row IDs", "X17" not in html and "<script src" not in html and "/*CSS*/" not in html and "/*JS*/" not in html)
         ok("Reports are written", (run / "reports" / "sales.html").stat().st_size > 10_000 and (run / "reports" / "index.html").exists())
         pa("report", run, "--draft")          # now with the comparison
-        load = lambda: json.loads((run / "reports" / "dashboard.html").read_text(encoding="utf-8").split('type="application/json">', 1)[1].split("</script>", 1)[0])
-        x = load()
+        x = load("")
         ok("The dashboard compares datasets on what they share", x["cmp"] and len(x["cmp"]["sets"]) == 2 and "revenue" in [m["name"] for m in x["cmp"]["measures"]], x["cmp"])
-        ok("Single values can be shown but are never more than the limit", all(len(p["p"] or p["v"][0] or []) <= 4000 for q in x["sets"] if (p := q.get("points"))) and any("points" in q for q in x["sets"]))
+        ok("Single values can be shown but are never more than the limit", all(len(p["p"] or p["v"][0] or []) <= 4000 for q in map(load, names) for q in [q["set"]] if (p := q.get("points"))) and "points" in load("sales")["set"])
         export_tests(run)
         pa("report", run, "--draft", "--no-points")
-        ok("Single values can be left out", not any("points" in q for q in load()["sets"]))
+        left = [load(ds)["set"] for ds in names]
+        ok("Single values can be left out", not any("points" in q or q["ranks"]["records"] or "px" in q["line"] or "actual" in q["test"] for q in left) and "--no-points" in load("sales")["set"]["ranks"]["why"])
         ok("Old exports are removed with the old figures", not (run / "reports" / "analysis.xlsx").exists())
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
