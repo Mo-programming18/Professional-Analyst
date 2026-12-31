@@ -55,10 +55,26 @@ Sections: leads, opportunities, customers, activities, quotations, sales, subscr
 - A rate is not compared by a value known for under 90% of the records. Customer type, for example, often exists only for won deals, which would make every win rate 100%. Say this instead of working around it.
 
 ## The CRM dashboard
-One offline file. Pages: Overview, Leads, Opportunities, Customers, Activities, Sales, Statistics & Rankings, AI Insights, Records, Compare, Report builder, Data quality, History.
+One offline file with eight main pages, each divided into named parts:
+
+| Page | Parts |
+|---|---|
+| Overview Dashboard | Key figures, top insights, revenue and sales trends, overall performance |
+| Lead Analytics | Key figures, sources and qualification, conversion and performance, growth and forecast, follow-ups |
+| Opportunity Analytics | Key figures, pipeline and expected revenue, won and lost deals, deal performance, overdue deals |
+| Customer Analytics | Key figures, growth and forecast, segments, retention and behaviour, subscriptions, support |
+| Activities Analytics | Key figures, status and trends, follow-ups and reminders, employee performance, use of features |
+| Sales Analytics | Key figures, revenue trends and forecast, products and customers, quotations |
+| Statistics & Rankings | See below |
+| AI Insights | Findings, problems, trends, unusual changes, causes, opportunities, predictions, recommendations |
+
+Below them, under Tools: Records, Compare, Report builder, Data quality, History.
+- A part appears only when the data have something for it. "On this page" jumps to a part.
+- Lead to Sales pages link to their own insights: causes, predictions and recommendations are read there.
+- When you add a card, put it in a part of `PAGES` in `assets/crm_ui.js`. Cards keep their ID, because saved layouts use it; `scripts/selftest_crm.py` fails if one disappears.
 - Filters apply to all pages and stay when the user moves on. The page says which sections a filter cannot reach. Insights, forecasts and data quality always cover all records.
 - Every figure and most charts open their records; a record opens its details and linked records.
-- Customize hides, shows and moves cards and saves layouts. The report builder saves reports. Both live in that browser only; Customize has a backup file to move them.
+- Customize hides and shows cards, moves them within their part and saves layouts. The report builder saves reports. Both live in that browser only; Customize has a backup file to move them.
 - Charts are saved as PNG or SVG, tables as CSV or Excel, pages as PDF by printing. `PA export` also makes `crm-dashboard.pdf`.
 - Reminders are lists of overdue and coming items on the report date. An offline file cannot send notifications or answer questions. Say so if asked, and answer questions about the data yourself from the findings.
 - On opening, the page recalculates every figure and the saved rankings, and warns if one differs from the report. If the user sees that warning, treat it as a fault to fix.
