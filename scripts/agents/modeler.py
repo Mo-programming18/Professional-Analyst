@@ -95,6 +95,30 @@ def auc(y, p):
     return float((stats.rankdata(p)[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else float("nan")
 
 
+def gives_away(df, t, nums, cats):
+    """Columns that already hold a yes/no answer: one side of a cut, or a few labels, contains half or more of the rarer outcome and
+    almost nothing else, far beyond chance. "Purchases this month" does this for "active this month". A model would only repeat it."""
+    y = df[t].astype(float)
+    rare = y if y.mean() <= .5 else 1 - y
+    share, total, out = rare.mean(), rare.sum(), {}
+    if not 0 < share < 1:
+        return out
+    chance = lambda n: n * np.log(share)                      # log of the chance that n rows are all of the rarer outcome
+    def pure(part):
+        n = int(part.sum())
+        return n >= 10 and rare[part].mean() >= .98 and rare[part].sum() >= .5 * total and chance(n) < np.log(1e-6)
+    for c in nums:
+        x = df[c].astype(float)
+        if x.nunique() > 1 and any(pure(side) for v in np.unique(np.r_[x.quantile(np.linspace(.02, .98, 49)).to_numpy(), 0]) for side in (x > v, x <= v)):
+            out[c] = f"already shows {t}"
+    for c in cats:
+        g = rare.groupby(df[c].astype(object)).agg(["mean", "size"])
+        sure = g[(g["mean"] >= .98) & (g["size"] >= 5)].index
+        if len(sure) and pure(df[c].isin(sure)):
+            out[c] = f"already shows {t}"
+    return out
+
+
 def tested(y, p, clf, k):
     """How the predictions compare with what happened, on rows the model never saw."""
     def spread(v):
@@ -121,8 +145,10 @@ def run(ctx):
             r = df[t].astype(float).corr(df[c].astype(float))
             if np.isfinite(r) and abs(r) > .95:
                 mech[c] = f"almost reveals {t}"
+        known = (ctx.cfg.get("cleaning") or {}).get("accept", [])      # the user confirmed these columns
+        mech.update({c: why for c, why in gives_away(df, t, [c for c in ctx.measures if c != t], [c for c in ctx.dims if c != t]).items() if c not in known})
     nums = [c for c in ctx.measures if c != t and c not in mech]
-    cats = [c for c in ctx.dims if c != t]
+    cats = [c for c in ctx.dims if c != t and c not in mech]
     if ctx.time:
         df["(month)"] = df[ctx.time].dt.month
         df["(weekday)"] = df[ctx.time].dt.dayofweek
@@ -194,8 +220,10 @@ def run(ctx):
     if imp:
         ctx.out["data"]["importance"] = imp
         lead = list(imp.items())[:3]
+        alone = lead[0][1] >= .8 and (ev.get("auc", 0) >= .9 or not clf and gain >= .8)
         ctx.finding(f"The model relies most on {', '.join(f'{k} ({pct(v, 0)})' for k, v in lead)}.",
-                    {"importance": imp}, "medium", "Importance shows what helps prediction, not what causes the outcome.", "predictive")
+                    {"importance": imp}, "medium", "Importance shows what helps prediction, not what causes the outcome."
+                    + (f" {lead[0][0]} carries almost all of it: check that it is known before {t}, or the score means little." if alone else ""), "predictive")
         if len(imp) > 1:
             ctx.chart("bar", f"What the model uses to predict {t}", "Share of predictive power lost when each column is shuffled",
                       labels=list(imp)[:10], values=[100 * v for v in list(imp.values())[:10]], unit="%")

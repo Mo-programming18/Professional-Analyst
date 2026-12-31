@@ -146,6 +146,9 @@ def comparison(page, sets):
 LIVE = {"descriptive": ("Numeric summary",), "explorer": ("Columns",), "prescriptive": ("Candidate actions",)}      # shown by the page in its own way
 
 
+MORE = ("95% interval of the mean", "IQR", "Skewness", "Kurtosis")
+
+
 def reason(cfg, raw, agent, ready, otherwise):
     """Whether a block can be shown, and if not, which of three reasons applies."""
     no = lambda kind, why: {"ok": False, "kind": kind, "why": why.rstrip(".") + "."}
@@ -154,12 +157,24 @@ def reason(cfg, raw, agent, ready, otherwise):
         why = next((x["why"] for x in cfg.get("skipped", []) if x["id"] == agent), None)
         if why is None:
             return no("impossible", "This analysis has not been run")
-        return no("not_requested" if why in ("Not among the goals", "Switched off by you") else "impossible", why)
+        return no("not_requested" if why in ("Not among the goals", "Left out of this plan") else "impossible", why)
     if r.get("status") == "failed":
         return no("failed", (r["error"].strip().splitlines() or ["unknown error"])[-1])
     if ready(r):
         return {"ok": True}
     return no("impossible", otherwise or (r["caveats"][-1] if r["caveats"] else "The data gave no result"))
+
+
+def once(numeric, frequencies, results):
+    """The statistics agent describes the same columns in more detail. Show each column once: its extra figures join the summary, and its fuller frequency tables replace the short ones."""
+    stats = next((r["tables"] for r in results if r["agent"] == "inference"), [])
+    full = next((t for t in stats if t["title"] == "Descriptive statistics"), None)
+    rows, gone = {r[0]: r for r in full["rows"]} if full else {}, set()
+    if rows and set(rows) <= {n["name"] for n in numeric}:
+        at = [full["columns"].index(c) for c in MORE]
+        numeric, gone = [{**n, "more": [rows[n["name"]][i] for i in at] if n["name"] in rows else ["-"] * len(at)} for n in numeric], {full["title"]}
+    titles = {t["title"] for t in stats}
+    return numeric, [f for f in frequencies if f"Frequencies: {f['name']}" not in titles], gone
 
 
 def dataset(run, page, plan, cube, points, ids):
@@ -196,9 +211,10 @@ def dataset(run, page, plan, cube, points, ids):
     ranks = {"dims": [d["name"] for d in cube["dims"]], "ids": tag, "of": len(df),
              "records": rankings.records(df, rankings.positions(run / ds / "source_rows.pkl", len(df)), named, [d["col"] for d in cube["dims"]], tag) if points else [],
              "why": None if points and named else "Single records were left out of this file on request (--no-points)." if named else "There is no numeric column to rank records by."}
+    numeric, frequencies, gone = once(data("descriptive").get("numeric", []), data("descriptive").get("frequencies", []), page["results"])
     return {"name": ds, "title": page["title"], "file": page["plan"].get("file"), "verdict": page["verdict"], "report": f"{ds}.html", "goals": cfg["goals"], "target": target,
-            "insights": page["insights"], "numeric": data("descriptive").get("numeric", []), "frequencies": data("descriptive").get("frequencies", []),
-            "results": [{**r, "tables": [t for t in r["tables"] if t["title"] not in LIVE.get(r["agent"], ()) and not (r["agent"] == "descriptive" and " by " in t["title"])],
+            "insights": page["insights"], "numeric": numeric, "frequencies": frequencies, "more": list(MORE) if gone else [],
+            "results": [{**r, "tables": [t for t in r["tables"] if t["title"] not in LIVE.get(r["agent"], ()) and not (r["agent"] == "inference" and t["title"] in gone) and not (r["agent"] == "descriptive" and " by " in t["title"])],
                          "charts": [] if r["agent"] == "descriptive" and cube["dims"] else r["charts"]} for r in page["results"]],
             "state": state, "line": line, "test": test, "model": {k: v for k, v in data("modeler").items() if k != "validation_loss"},
             "forecast": {k: v for k, v in data("forecaster").items()}, "past": extra("forecaster").get("past", []), "actions": data("prescriptive").get("actions", []),

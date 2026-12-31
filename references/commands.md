@@ -33,7 +33,7 @@
 | `outliers` | `flag` (default), `cap`, `remove` | Extreme values are kept unless you choose otherwise |
 | `duplicates` | `auto` (default), `keep`, `drop` | `auto` drops exact copies only if the table has an ID column |
 | `blank.COLUMN` | `999999;-1`, `<0;>100`, `TBD` | Treat these values as missing, once the user agrees they are wrong |
-| `accept` | `col1,col2` | The user confirmed these columns are right: stop asking about them |
+| `accept` | `col1,col2` | The user confirmed these columns are right: stop asking about them. Also lets a yes/no model use a column that already seems to show the answer, once the user confirms it is known beforehand |
 | `merge.COLUMN` | `wrong>right;wrong2>right2` | Merge labels |
 
 CRM settings start with `crm.` and are listed in `references/crm.md`.

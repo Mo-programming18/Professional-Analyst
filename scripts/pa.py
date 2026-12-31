@@ -295,7 +295,7 @@ def plan_dataset(run, ds, st, agents):
     for i, m in sorted(agents.items(), key=lambda x: order.get(x[1].META["tier"], 2)):
         ok, why = m.applies(p, cfg)
         if i in st["drop"].get(ds, []):
-            skip.append({"id": i, "why": "Switched off by you"})
+            skip.append({"id": i, "why": "Left out of this plan"})
         elif ok:
             pick.append({"id": i, "why": why})
         elif i in st["add"].get(ds, []):

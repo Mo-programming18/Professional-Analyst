@@ -147,7 +147,7 @@ def payload(f):
 def figure_tests():
     """Small cases that can be checked by hand."""
     import dataquality, rankings
-    from agents import forecaster
+    from agents import forecaster, modeler
     from pacore import modes
     ok("The mode is the most frequent value", modes(pd.Series([1, 2, 2, None])) == {"values": [2.0], "count": 2, "tied": 1})
     ok("Without a repeated value there is no mode", modes(pd.Series([1, 2, 3]))["values"] == [])
@@ -173,6 +173,21 @@ def figure_tests():
     w[-1] = 1e6
     a, b = (forecaster.past(z, 4, 12, "recent level plus season", 8) for z in (v, w))
     ok("Past forecasts never see the period they predict or a later one", len(a) == 11 and a == b, (a[-1], b[-1]))
+
+
+    r = np.random.default_rng(5)
+    age, luck = r.normal(40, 10, 400), r.random(400)
+    d = pd.DataFrame({"active": (luck < 1 / (1 + np.exp(-(age - 52) / 5))).astype(float), "age": age, "noise": r.random(400)})
+    on = d.active == 1
+    d["buys"] = np.where(on & (r.random(400) < .8), r.integers(1, 40, 400), 0)                 # buying this month means being active this month
+    d["stage"] = np.where(on & (r.random(400) < .7), "Regular", np.where(r.random(400) < .5, "New", "Gone"))
+    d["plan"] = r.choice(["Basic", "Plus"], 400)
+    got = modeler.gives_away(d, "active", ["age", "buys", "noise"], ["stage", "plan"])
+    ok("Columns that already show a yes/no answer are found", set(got) == {"buys", "stage"}, (got, d.active.mean()))
+    ok("A strong but honest column is kept", abs(d.active.corr(d.age)) > .4 and "age" not in got, d.active.corr(d.age))
+    back = d.assign(active=1 - d.active)
+    ok("The same columns are found when the answer is turned around", set(modeler.gives_away(back, "active", ["age", "buys", "noise"], ["stage", "plan"])) == {"buys", "stage"})
+    ok("A few rows prove nothing", not modeler.gives_away(d.head(12).assign(active=[1.0] * 3 + [0.0] * 9, buys=[5] * 3 + [0] * 9), "active", ["buys"], []))
 
 
 PROBE = """<script>addEventListener('load', () => setTimeout(() => {
@@ -220,8 +235,9 @@ def dashboard_part():
             pa("run", run, "--approved")
             pa("report", run, "--draft", *report)
             return run
-        with ThreadPoolExecutor(3) as ex:
-            full, tiny, only = [j.result() for j in [ex.submit(make_run, "full", "--set", "full.target=sales", "--set", "full.agg.sales=sum"), ex.submit(make_run, "tiny"),
+        with ThreadPoolExecutor(4) as ex:
+            stats, full, tiny, only = [j.result() for j in [ex.submit(make_run, "full-stats", "--goals", "descriptive,predictive,statistics", "--set", "full.target=sales", "--drop", "full.forecaster"),
+                                                     ex.submit(make_run, "full", "--set", "full.target=sales", "--set", "full.agg.sales=sum"), ex.submit(make_run, "tiny"),
                                                      ex.submit(make_run, "full-only", "--goals", "descriptive")]]
         page = lambda run: run / "reports" / "dashboard.html"
         s = payload(page(full))["set"]
@@ -243,12 +259,19 @@ def dashboard_part():
         ok("What the data cannot support gives its reason", all(st[k]["kind"] == "impossible" for k in ("trend", "why", "forecast", "model")) and "Only 3 rows" in st["forecast"]["why"], st)
         st = payload(page(only))["set"]["state"]
         ok("What was not asked for is told apart", all(st[k]["kind"] == "not_requested" for k in ("why", "forecast", "model", "actions")), st)
+        s = payload(page(stats))["set"]
+        shown = [f"Frequencies: {f['name']}" for f in s["frequencies"]] + [t["title"] for x in s["results"] for t in x["tables"]]
+        ok("No column is described twice", len(shown) == len(set(shown)) and "Descriptive statistics" not in shown and {"Frequencies: plan", "Frequencies: city"} <= set(shown), shown)
+        x, half = next(x for x in s["numeric"] if x["name"] == "sales"), 1.9626 * d.sales.std() / math.sqrt(n)
+        low, high = (float(v.replace(",", "")) for v in x["more"][0].split(" to "))
+        ok("The extra statistics join the summary", s["more"][0].startswith("95% interval") and abs(low - (d.sales.mean() - half)) < .1 and abs(high - (d.sales.mean() + half)) < .1, x)
+        ok("A step left out of the plan does not blame the reader", s["state"]["forecast"] == {"ok": False, "kind": "not_requested", "why": "Left out of this plan."}, s["state"]["forecast"])
         z = json.loads((full / "full" / "results" / "modeler.json").read_text(encoding="utf-8"))
         ok("Values kept for drawing are not accepted as evidence", "page" in z and "actual" not in json.dumps(z["data"]))
         if export.browser():
             with ThreadPoolExecutor(3) as ex:
-                a, b, c, e = [j.result() for j in [ex.submit(look, page(full), tmp, ["city", "Amman"]), ex.submit(look, page(tiny), tmp), ex.submit(look, page(only), tmp), ex.submit(look, page(full), tmp, None, 520)]]
-            for name, v in (("full", a), ("tiny", b), ("descriptive only", c), ("narrow", e)):
+                g, a, b, c, e = [j.result() for j in [ex.submit(look, page(stats), tmp), ex.submit(look, page(full), tmp, ["city", "Amman"]), ex.submit(look, page(tiny), tmp), ex.submit(look, page(only), tmp), ex.submit(look, page(full), tmp, None, 520)]]
+            for name, v in (("statistics", g), ("full", a), ("tiny", b), ("descriptive only", c), ("narrow", e)):
                 ok(f"The {name} page shows every section, open and unbroken", v.get("sections") == SECTIONS and not (v["details"] or v["broken"] or v["dead"] or v["empty"] or v["bad"]) and v["wide"] <= 0, v)
             ok("Text in the data never runs", b.get("hacked", 1) is None)
             ok("Reasons are shown on the page", any(k == "impossible" and "Only 3 rows" in t for k, t in b.get("none", [])) and any(k == "not_requested" for k, _ in c.get("none", [])), b.get("none"))
