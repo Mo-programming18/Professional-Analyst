@@ -314,7 +314,7 @@ const PAGES = {
     ...sub('Key figures', [...tiles('', 'total_leads', 'total_customers', 'total_opportunities', 'total_sales', 'actual_revenue', 'expected_revenue', 'lead_conversion', 'win_rate')]),
     ...sub('Top insights', [...topInsights()]),
     ...sub('Revenue and sales trends', [...trend('revenue', 'Actual revenue', 'From confirmed sales.'),
-      ...(D.series.some(s => s.id.startsWith('revenue')) ? [] : trend('sales', 'Confirmed sales', 'Number of sales.'))]),
+      ...trend('sales', 'Confirmed sales', 'Number of sales.')]),
     ...sub('Overall performance', [...funnel(),
       ...recent()])]],
   leads: ['Lead Analytics', () => S.leads ? [
@@ -329,7 +329,7 @@ const PAGES = {
       ...forecasts(['leads'])]),
     ...sub('Follow-ups', [...(S.leads.c.follow_up ? lists('lf', 'Lead follow-ups that are late', `Follow-up date before ${D.date}, lead still open`, 'leads', i => due(S.leads.c.follow_up[i]) && !['converted', 'unqualified'].includes(S.leads.c.status?.[i]), ['_key', 'name', 'status_text', 'owner', 'follow_up']) : [])])] : null],
   opportunities: ['Opportunity Analytics', () => S.opportunities ? [
-    ...sub('Key figures', [...tiles('', 'total_opportunities', 'won', 'lost', 'win_rate', 'expected_revenue', 'average_deal')]),
+    ...sub('Key figures', [...tiles('', 'total_opportunities', 'won', 'lost', 'win_rate', 'loss_rate', 'expected_revenue', 'average_deal')]),
     ...sub('Pipeline and expected revenue', [...by('opportunities_by_stage', 'Opportunities by stage', 'Number of opportunities', 'status_text'),
       ...sums('pipe', 'Open pipeline by stage', 'Amounts of open deals, not weighted.', 'opportunities', () => money('opportunities', open), 'status_text', i => S.opportunities.c.status_text[i]),
       ...(S.opportunities.c.amount && S.opportunities.c.probability ? [...new Set(S.opportunities.c.amount_cur.filter(Boolean))].sort().map(cur => ({id: 'sc:' + cur, t: `Open deals: size and probability (${cur})`, s: 'opportunities', node: () => {
@@ -353,6 +353,7 @@ const PAGES = {
       ...by('subscriptions_by_status', 'Subscription status', 'Share of subscriptions', 'status_text', 'donut'),
       ...(S.subscriptions?.c.end ? lists('renew', 'Subscriptions ending soon', 'Within 30 days', 'subscriptions', i => soon(S.subscriptions.c.end[i], 30) && S.subscriptions.c.status?.[i] !== 'ended', ['_key', 'customer', 'plan', 'status_text', 'amount', 'end']) : [])]),
     ...sub('Support', [...tiles('', 'resolution_time', 'satisfaction'),
+      ...trend('support', 'Support requests over time', 'New requests by opening date.'),
       ...(S.support?.c.status_text ? [{id: 'support', t: 'Support requests by status', s: 'support', node: () => donut('Support requests by status', 'Share of requests', 'support', 'status_text', C.tally(scope.rows.support, i => S.support.c.status_text[i]))}] : []),
       ...(S.support?.c.type ? [{id: 'suptype', t: 'Support requests by type', s: 'support', node: () => bars('Support requests by type', 'Number of requests', 'support', 'type', C.tally(scope.rows.support, i => S.support.c.type[i]))}] : [])])] : null],
   activities: ['Activities Analytics', () => S.activities || S.usage ? [
@@ -372,10 +373,13 @@ const PAGES = {
       ...(C.linked('sales', 'customer') ? sums('cust', 'Revenue by customer', 'Confirmed sales.', 'sales', () => money('sales', yes), 'customer_key', i => S.sales.c.customer_key[i]) : [])]),
     ...sub('Quotations', [...tiles('', 'total_quotations', 'accepted', 'rejected', 'acceptance_rate'),
       ...(S.quotations?.c.status_text ? [{id: 'qstat', t: 'Quotations by status', s: 'quotations', node: () => donut('Quotations by status', 'Share of quotations', 'quotations', 'status_text', C.tally(scope.rows.quotations, i => S.quotations.c.status_text[i]))}] : []),
+      ...trend('quotations', 'Quotations over time', 'Number of quotations by creation date.'),
       ...rateBy('acceptance_rate', 'quotations', 'owner', 'Quotation acceptance by employee', 'Decided quotations in brackets.'),
       ...(S.quotations?.c.valid_until ? lists('exp', 'Pending quotations past their date', `Valid until before ${D.date}`, 'quotations', i => S.quotations.c.status?.[i] === 'pending' && due(S.quotations.c.valid_until[i]), ['_key', 'customer', 'status_text', 'amount', 'valid_until']) : [])])] : null],
   rankings: ['Statistics & Rankings', rankPage, rankHead],
   insights: ['AI Insights', null], records: ['Records', null], compare: ['Compare', null], builder: ['Report builder', null], quality: ['Data quality', null], history: ['History', null]};
+const COVERS = {leads: ['leads'], opportunities: ['opportunities'], customers: ['customers', 'subscriptions', 'support'], activities: ['activities', 'usage'], sales: ['sales', 'quotations']};
+const about = p => D.insights.filter(x => (!COVERS[p] || COVERS[p].includes(x.section)) && (!st.f.sec || x.section === st.f.sec));      // the insights of a page
 const MISSING = {leads: 'leads', opportunities: 'opportunities or deals', customers: 'customers', activities: 'activities or a user log', sales: 'quotations or sales', rankings: D.rankings ? 'figures that can be ranked' : 'rankings yet, because they were analysed by an earlier version (run the crm step again)'};
 function widgets(p) {
   const list = PAGES[p][1]?.(); if (!list) return null; const l = layout(), order = l.order[p] || [], place = w => { const i = order.indexOf(w.id); return i < 0 ? 1e6 : i; };
@@ -399,6 +403,7 @@ function board(p) {
   }
   const top = PAGES[p][2]?.(); if (top) out.unshift(top);
   const stops = [...new Set(shown.map(w => w.g || w.t))]; if (stops.length > 1) out.unshift(jumps(stops));
+  if (COVERS[p] && about(p).length) out.unshift($('p', {class: 'no-print', style: 'margin:0 0 6px'}, $('a', {href: link({p: 'insights', f: st.f, of: p}), onclick: () => { kind = ''; }}, `${plural(about(p).length, 'AI insight')} for this page`), $('span', {class: 'sub'}, `: ${Object.keys(KINDS).filter(k => about(p).some(x => x.kind === k)).map(k => `${KINDS[k].toLowerCase()} (${about(p).filter(x => x.kind === k).length})`).join(', ')}`)));
   if (edit) out.unshift(customize(p, all.filter(hid)));
   if (!shown.length) out.push(T('p', st.f.sec ? `Nothing on this page belongs to ${title(st.f.sec)}. Reset the section filter to see it.` : 'Every card on this page is hidden. Choose Customize to show them again.', 'note'));
   return out;
@@ -454,12 +459,13 @@ function detail(s, k) {
 // ---- insights, compare, builder, quality, history
 let kind = '';
 function insights() {
-  const w = D.written, r = D.insights.filter(x => (!kind || x.kind === kind) && (!st.f.sec || x.section === st.f.sec)), have = Object.keys(KINDS).filter(k => D.insights.some(x => x.kind === k)), miss = [['diagnostic', 'causes'], ['predictive', 'predictions'], ['prescriptive', 'recommendations']].filter(([g]) => !D.goals.includes(g)).map(x => x[1]);
+  const of = COVERS[st.of] ? st.of : '', w = of ? null : D.written, own = of ? about(of) : D.insights, r = about(of).filter(x => !kind || x.kind === kind), have = Object.keys(KINDS).filter(k => own.some(x => x.kind === k)), miss = [['diagnostic', 'causes'], ['predictive', 'predictions'], ['prescriptive', 'recommendations']].filter(([g]) => !D.goals.includes(g)).map(x => x[1]);
   return [T('p', 'Interpretation of the analyses, from all records. Filters do not change it, except the section. Each point shows its evidence and how certain it is.', 'sub'),
+    of ? $('p', {class: 'no-print'}, `Only insights for ${PAGES[of][0]}. `, $('a', {href: link({p: 'insights', f: st.f})}, 'Show all insights')) : null,
     w ? $('div', {class: 'card'}, T('p', w.headline, 'headline'), T('p', w.summary), (w.insights || []).map(x => $('div', {class: 'insight'}, T('h3', x.title), T('p', x.text), x.so_what ? T('p', `What it means: ${x.so_what}`) : null, T('p', `Evidence: ${(x.finding_ids || []).join(', ')}${x.confidence ? `. Confidence: ${x.confidence}` : ''}`, 'sub'))), w.recommendations?.length ? $('div', {}, T('h3', 'Recommendations'), $('ol', {class: 'recs'}, w.recommendations.map(x => $('li', {}, T('b', x.action), x.why ? T('p', x.why) : null)))) : null) : null,
-    $('div', {class: 'bar no-print'}, $('button', {class: kind ? '' : 'on', onclick: () => { kind = ''; render(); }}, `All (${D.insights.length})`), have.map(k => $('button', {class: kind === k ? 'on' : '', onclick: () => { kind = k; render(); }}, `${KINDS[k]} (${D.insights.filter(x => x.kind === k).length})`))),
+    $('div', {class: 'bar no-print'}, $('button', {class: kind ? '' : 'on', onclick: () => { kind = ''; render(); }}, `All (${own.length})`), have.map(k => $('button', {class: kind === k ? 'on' : '', onclick: () => { kind = k; render(); }}, `${KINDS[k]} (${own.filter(x => x.kind === k).length})`))),
     ...Object.keys(KINDS).filter(k => r.some(x => x.kind === k)).map(k => $('div', {class: 'card'}, T('h3', KINDS[k]), r.filter(x => x.kind === k).map(x => insight(x)))), r.length ? null : T('p', 'No insight stands out here.', 'note'),
-    miss.length ? T('p', `Not analysed in this run: ${miss.join(', ')}.`, 'note2') : null, D.no_forecast.length ? $('div', {class: 'note'}, list(D.no_forecast)) : null, $('div', {class: 'cards'}, forecasts(Object.keys(S)).filter(f => !st.f.sec || f.s === st.f.sec).map(f => $('div', {class: 'w'}, f.node())))];
+    miss.length ? T('p', `Not analysed in this run: ${miss.join(', ')}.`, 'note2') : null, D.no_forecast.length ? $('div', {class: 'note'}, list(D.no_forecast)) : null, $('div', {class: 'cards'}, forecasts(of ? COVERS[of] : Object.keys(S)).filter(f => !st.f.sec || f.s === st.f.sec).map(f => $('div', {class: 'w'}, f.node())))];
 }
 const SHOW = ['total_leads', 'lead_conversion', 'qualification_rate', 'total_opportunities', 'won', 'win_rate', 'average_deal', 'expected_revenue', 'total_customers', 'completed', 'overdue', 'follow_up_rate', 'total_quotations', 'acceptance_rate', 'total_sales', 'actual_revenue', 'average_sale'];
 let cmp = null;
@@ -546,5 +552,5 @@ if (PRINT) {                                         // all pages below each oth
   addEventListener('hashchange', turn); turn(); let tm; addEventListener('resize', () => { clearTimeout(tm); tm = setTimeout(() => live.forEach(f => f()), 120); });
   document.addEventListener('click', e => { if (!e.target.closest('.pick')) document.querySelectorAll('.pick[open]').forEach(d => d.open = false); });
 }
-window.CRMPAGE = {C, PAGES, widgets, xlsx, csv, picture, zip};
+window.CRMPAGE = {C, PAGES, widgets, about, xlsx, csv, picture, zip};
 })();
