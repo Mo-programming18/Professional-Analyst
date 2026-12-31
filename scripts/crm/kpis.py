@@ -373,8 +373,15 @@ def _(M):
     return out
 
 
-kpi("satisfaction", "support", "Average customer satisfaction", "Average of the satisfaction scores, in the units of the source", "support.satisfaction")(
-    lambda M: [done(float((f := M.need("support", "satisfaction"))["satisfaction"].mean()), f.loc[f["satisfaction"].notna(), "_key"], bottom=int(f["satisfaction"].notna().sum()), left=f["satisfaction"].isna().sum(), why=f"score is {MISSED}")])
+@kpi("satisfaction", "support", "Average customer satisfaction", "Average of the satisfaction scores, in the units of the source", "support.satisfaction")
+def _(M):
+    f = M.need("support", "satisfaction")
+    ok = f["satisfaction"].notna()
+    if not ok.any():
+        raise Stop("There are no scores")
+    return [done(float(f["satisfaction"].mean()), f.loc[ok, "_key"], bottom=int(ok.sum()), left=(~ok).sum(), why=f"score is {MISSED}")]
+
+
 kpi("usage_by_feature", "usage", "Log entries by feature", "Records per group; the share is of all records", "usage.feature")(split("usage", "feature"))
 
 
