@@ -8,6 +8,19 @@ The skill adapts to different data structures and domains, with a focus on accur
 
 **The goal is to turn raw data into meaningful insights that help users understand their data and make better decisions.**
 
+## Analysis dashboard
+
+Every dataset gets one offline page with all results visible at once, and a sidebar to move between sections:
+
+- **Overview**: size, data types, missing values, duplicates, quality score and key figures
+- **Descriptive, Diagnostic, Predictive and Prescriptive Analysis**: what happened, why, what may come next, and what to do, each with findings, charts and tables
+- **Ranking & Performance**: groups, records and model features, with the rule behind each ranking
+- **Data Quality**: problems per column and what cleaning changed
+- **AI Insights**: calculated findings kept apart from AI interpretation, with links to the evidence
+- **Export**: tables as CSV, charts as SVG or PNG, all results as JSON, and print to PDF
+
+Charts are chosen to suit the data. When an analysis is not possible, the page says why and shows no made-up result.
+
 ## CRM analysis
 
 Give the skill your CRM files (separate tables or one flat table, as CSV, Excel or SPSS). It recognises leads, opportunities, customers, activities, quotations, sales, subscriptions and support requests, links them, and asks about unclear columns only.

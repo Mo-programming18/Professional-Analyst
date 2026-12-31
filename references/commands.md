@@ -9,7 +9,7 @@
 | `compare RUN [--datasets a,b] [--map a.col=b.col]` | Compare datasets after a run. |
 | `crm RUN [--sections a,b] [--compare employee] [--history FOLDER]` | After a run, link CRM tables, calculate CRM figures and analyse them. Settings: `references/crm.md`. |
 | `check RUN` | Test figures, dates, direction words and citations against the evidence. Exit code 2 means something needs fixing. |
-| `report RUN [--draft] [--no-dashboard] [--no-points] [--contacts]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. `--no-points` keeps single rows out of the dashboard, which removes its histogram, box and scatter plots. `--contacts` adds emails, phones, addresses and notes to the CRM dashboard. |
+| `report RUN [--draft] [--no-dashboard] [--no-points] [--ids] [--contacts]` | Build reports, then the interactive dashboard. `--draft` allows missing insights. `--no-points` keeps single rows out of the dashboard, which removes its histogram, box and scatter plots and its record ranking. `--ids` shows ID columns in the record ranking. `--contacts` adds emails, phones, addresses and notes to the CRM dashboard. |
 | `export RUN [--formats pdf,xlsx]` | Save the finished reports and dashboard as PDF and Excel. PDF needs Chrome, Edge or Chromium; `PA_BROWSER` can hold its path. |
 | `agents [RUN]` | List agents, including the run's custom ones. |
 
@@ -38,7 +38,7 @@
 
 CRM settings start with `crm.` and are listed in `references/crm.md`.
 
-Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `segmentation`, `statistics`.
+Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `segmentation`, `statistics`. The first four are the default.
 
 ## Statistics
 
@@ -52,6 +52,16 @@ Goals: `descriptive` (always on), `diagnostic`, `predictive`, `prescriptive`, `s
 
 Unless `tests` is set, p values are corrected for the number of tests (Benjamini-Hochberg) within each dataset; asked tests are corrected together in the same way. Not covered: survey weights, repeated measures with more than two columns, factor analysis, regression tables.
 
+## Dashboard figures
+
+| Figure | Rule |
+|---|---|
+| Data quality score | Average of completeness (filled cells), uniqueness (rows that are not copies) and validity (values that can be read and are plausible), for the file as received. Outliers do not count. No score below 20 rows |
+| Category ranking | At least 3 groups with 5 rows each. Smaller groups are named as left out. Equal values share a rank. Follows the filters |
+| Record ranking | Highest and lowest 10 per numeric column, on all rows, from 20 rows. Shows the row number in the source |
+| Scenarios | 25%, 50% and 100% of the gap between a group's average and the overall average, times its rows. Only for a measure that adds up |
+| Pie chart | At most one, for 2 to 6 parts of a whole |
+
 ## Run folder
 
 ```
@@ -59,5 +69,5 @@ RUN/plan.md, plan.json, status.json, progress.html
 RUN/<dataset>/profile.json, clean.csv, clean_codes.sav (SPSS only), findings.md, insights.json, results/<agent>.json
 RUN/comparison/findings.md, insights.json
 RUN/crm/mapping.json, links.json, kpis.json, quality.json, analysis.json, findings.md, insights.json, records/*.pkl, history/*.json
-RUN/reports/dashboard.html, crm-dashboard.html, *.html, *.md; after export: *.pdf, analysis.xlsx
+RUN/reports/dashboard.html, <dataset>-dashboard.html (several datasets), crm-dashboard.html, *.html, *.md; after export: *.pdf, analysis.xlsx
 ```

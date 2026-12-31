@@ -16,7 +16,7 @@ META = {
 def applies(p, cfg):
     """p = dataset profile, cfg = its plan. Return (use it?, reason shown to the user)."""
     ok = "returned" in p["columns"]
-    return ok, "There is a returned column" if ok else "No returned column"
+    return ok, "There is a returned column" if ok else "No returned column"      # the dashboard shows the reason, so name what is missing
 
 def run(ctx):
     rate = ctx.num("returned").groupby(ctx.df["category"]).agg(["mean", "size"])
@@ -33,7 +33,7 @@ def run(ctx):
 ## What ctx offers
 - `ctx.df` cleaned data; `ctx.num(col)` as numbers; `ctx.target`, `ctx.time`, `ctx.dims`, `ctx.measures`; `ctx.agg(col)`; `ctx.cfg`; `ctx.profile`; `ctx.depth`.
 - `ctx.results[agent]["findings"]` and `["data"]`, only if `after` contains `"*"`.
-- `ctx.out["data"]` for values other agents may need.
+- `ctx.out["data"]` for values other agents may need. The insight check accepts every number in it, so put long lists of single values for drawing in `ctx.out["page"]` instead.
 - Charts: `bar` (labels, values, unit, signed), `line` (x, series=[{name, values, ref}], band={lo, hi}, marks, unit; two series at most besides the dashed reference), `hist` (edges, counts, xlabel, unit), `heatmap` (labels, matrix from -1 to 1), `matrix` (rows, cols, matrix, unit), `box` (labels, boxes=[[low, q1, median, q3, high, rows, unusual]], unit), `scatter` (x, y, xlabel, ylabel, unit, xunit; 600 points at most).
 - `ctx.title(col)` adds the SPSS label to a column name; `ctx.order(col)` gives the answer order from the file, or None.
 
@@ -43,4 +43,4 @@ def run(ctx):
 - Column names differ between files (`region`, `Region`). Look columns up in the profile by role or with `tokens(name)`, as `applies` in `customer.py` does.
 - When testing many things, adjust with `bh_adjust`.
 - Do not change the data or write files. A crash is contained and reported as a failed agent.
-- For a permanent agent, run `python scripts/selftest.py`, and add a check there with data whose right answer you know.
+- For a permanent agent, run `python scripts/selftest.py` (or one part: `main`, `spss`, `dashboard`, `crm`), and add a check there with data whose right answer you know.
