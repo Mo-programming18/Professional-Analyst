@@ -22,15 +22,25 @@ def run(ctx):
         totals[c] = {"agg": a, "value": float(v), "rows": len(s)}
         k.append({"label": f"{c} ({'share' if rate else 'total' if a == 'sum' else 'average'})",
                   "value": float(v * 100) if rate else float(v), "unit": "%" if rate else ctx.unit(c)})
-    ctx.out["data"] = {"kpis": k, "totals": totals, "segments": {}}
+    ctx.out["data"] = {"kpis": k, "totals": totals, "segments": {}, "numeric": [], "frequencies": []}
     rows = []
     for c in ctx.measures:
         s = ctx.num(c).dropna()
         if len(s):
+            m = modes(s)
+            ctx.out["data"]["numeric"].append({"name": ctx.title(c), "unit": ctx.unit(c), "rows": len(s), "missing": int(len(df) - len(s)),
+                                               "total": s.sum() if ctx.agg(c) == "sum" else None, "mean": s.mean(), "median": s.median(), "mode": m,
+                                               "min": s.min(), "max": s.max(), "std": s.std()})
             rows.append([c, len(s), fmt(s.sum()) if ctx.agg(c) == "sum" else "-", fmt(s.mean()), fmt(s.median()),
+                         (", ".join(map(fmt, m["values"])) + (f" and {m['tied'] - 3} more" if m["tied"] > 3 else "")) or "None",
                          fmt(s.std()), fmt(s.min()), fmt(s.max())])
     if rows:
-        ctx.table("Numeric summary", ["Column", "Rows", "Total", "Average", "Median", "Std dev", "Min", "Max"], rows)
+        ctx.table("Numeric summary", ["Column", "Rows", "Total", "Average", "Median", "Mode", "Std dev", "Min", "Max"], rows)
+    for d in ctx.dims:
+        c = with_missed(df[d]).value_counts()
+        if ctx.order(d):
+            c = c.reindex([v for v in ctx.order(d) if v in c.index] + [v for v in c.index if v not in ctx.order(d)])
+        ctx.out["data"]["frequencies"].append({"name": ctx.title(d), "values": [[k, int(v), v / len(df)] for k, v in c.items()]})
     if not t or t not in df:
         for d in ctx.dims[:4]:
             c = df[d].map(lab, na_action="ignore").value_counts()

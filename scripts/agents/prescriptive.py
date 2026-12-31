@@ -16,8 +16,9 @@ def run(ctx):
         acts.append({"action": action, "why": why, "based_on": refs, "size": size, "assumes": assume, "how_to_check": test})
     by = lambda a, pre="": [f for f in R.get(a, {}).get("findings", []) if pre in f["statement"]]
     total = R.get("descriptive", {}).get("data", {}).get("totals", {}).get(t, {})
+    options, none = [], "Scenarios need a main measure that adds up to a positive total" + (f"; {t} is an average or a share" if t and total.get("agg") == "mean" else "")
     if total.get("agg") == "sum" and total.get("value", 0) > 0:
-        best = None
+        options = []
         for d, seg in R["descriptive"]["data"]["segments"].items():
             seg = {k: v for k, v in seg.items() if k != MISSED and v["count"] >= max(20, .02 * total["rows"])}
             if len(seg) < 3:
@@ -27,8 +28,12 @@ def run(ctx):
             gap = (avg - seg[k]["mean"]) * seg[k]["count"]
             if seg[k]["mean"] < .5 * avg:      # e.g. cheap accessories next to laptops: a different kind of row, not a gap to close
                 continue
-            if gap > .01 * total["value"] and (best is None or gap > best[0]):
-                best = (gap, d, k, seg[k]["mean"], avg)
+            if gap > .01 * total["value"]:
+                options.append({"dim": d, "segment": k, "rows": seg[k]["count"], "mean": seg[k]["mean"], "overall": avg, "gap": gap, "share": gap / total["value"]})
+        options.sort(key=lambda x: -x["gap"])
+        best = [options[0][x] for x in ("gap", "dim", "segment", "mean", "overall")] if options else None
+        if not options:
+            none = f"No group with enough rows sits far enough below the average {t} to size a gap (more than 1% of the total)"
         if best:
             gap, d, k, m, avg = best
             fid = ctx.finding(f"{d} = {k} averages {fmt(m)} {t} per row against {fmt(avg)} overall. Closing that gap would be worth up to {fmt(gap)}, "
@@ -68,7 +73,7 @@ def run(ctx):
         for f in [x for x in R.get(a, {}).get("findings", []) if x["stage"] == "quality"][:1]:
             add("Fix this data issue at the source: " + f["statement"], "It limits how far results can be trusted", [f["id"]], "Not sized",
                 "The source system can be changed", "Re-run this analysis and compare the data quality section")
-    ctx.out["data"] = {"actions": acts}
+    ctx.out["data"] = {"actions": acts, "options": options, "total": total.get("value"), "no_options": None if options else none}
     if acts:
         ctx.table("Candidate actions", ["Action", "Based on", "Size", "Assumes", "How to check"],
                   [[x["action"], ", ".join(x["based_on"]), x["size"], x["assumes"], x["how_to_check"]] for x in acts])

@@ -7,9 +7,12 @@ META = {"id": "modeler", "title": "Predictive Modelling Agent", "tier": "special
 
 def applies(p, cfg):
     t = cfg.get("target")
-    ok = "predictive" in cfg["goals"] and bool(t) and p["rows"] >= 150 and \
-        len([c for c in p["measures"] + p["dimensions"] if c != t]) >= 2
-    return ok, "Enough rows and columns to learn from" if ok else "Needs the predictive goal, 150+ rows and 2+ usable columns"
+    if "predictive" not in cfg["goals"]:
+        return False, "Not among the goals"
+    k = len([c for c in p["measures"] + p["dimensions"] if c != t])
+    why = unmet([(t, "No main measure was found to predict"), (p["rows"] >= 150, f"Only {p['rows']} rows; at least 150 are needed to train and test a model"),
+                 (k >= 2, f"Only {k} usable column(s) to predict from; at least 2 are needed")])
+    return not why, why or "Enough rows and columns to learn from"
 
 
 def design(df, nums, cats, fit):
@@ -92,6 +95,20 @@ def auc(y, p):
     return float((stats.rankdata(p)[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else float("nan")
 
 
+def tested(y, p, clf, k):
+    """How the predictions compare with what happened, on rows the model never saw."""
+    def spread(v):
+        lo, hi = np.percentile(v, [.5, 99.5])
+        core = v[(v >= lo) & (v <= hi)]
+        n, e = np.histogram(core, bins=min(24, max(6, int(np.sqrt(len(core))))))
+        return {"edges": e, "counts": n, "outside": int(len(v) - len(core))}
+    if clf:
+        parts = [ix for ix in np.array_split(np.argsort(p, kind="stable"), 10) if len(ix)]
+        return {"kind": "yesno", "of": len(y), "tenths": [[p[ix].mean() * k, y[ix].mean() * k, len(ix)] for ix in parts], "spread": spread(p * k)}
+    ix = np.random.default_rng(0).permutation(len(y))[:600]
+    return {"kind": "number", "of": len(y), "actual": y[ix], "predicted": p[ix], "spread": spread(y - p), "bias": (y - p).mean()}
+
+
 def run(ctx):
     t, df = ctx.target, ctx.df[ctx.df[ctx.target].notna()].reset_index(drop=True)
     clf = ctx.cols[t]["role"] == "binary"
@@ -160,6 +177,7 @@ def run(ctx):
                 f"against {fmt(ev['baseline_mae'])} when always guessing the average.") if useful else \
                f"{t} for a single row cannot be predicted usefully from these columns (tested on {how})."
     ctx.out["data"] = {**ev, "useful": useful, "validation_loss": val}
+    ctx.out["page"] = {"test": tested(y[te], p, clf, 100 if clf else 1)}
     ctx.finding(text, ev, ("high" if gain > .3 else "medium") if useful else "medium", stage="predictive")
     if not useful:
         return

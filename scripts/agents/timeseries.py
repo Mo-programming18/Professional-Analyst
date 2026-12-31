@@ -6,8 +6,8 @@ META = {"id": "timeseries", "title": "Time Series Agent", "tier": "specialized",
 
 
 def applies(p, cfg):
-    ok = bool(cfg.get("time") and cfg.get("target")) and p["rows"] >= 8
-    return ok, f"{cfg['target']} can be followed over {cfg['time']}" if ok else "Needs a date column and a target"
+    why = unmet([(cfg.get("time"), "There is no date column"), (cfg.get("target"), "No main measure was found"), (p["rows"] >= 8, f"Only {p['rows']} rows; at least 8 are needed")])
+    return not why, why or f"{cfg['target']} can be followed over {cfg['time']}"
 
 
 def run(ctx):

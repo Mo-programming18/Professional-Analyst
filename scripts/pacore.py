@@ -869,6 +869,20 @@ class Context:
             self.out["caveats"].append(text)
 
 
+def unmet(needs):
+    """The needs that are not met, as one reason a reader can act on. needs = [(met?, what is wrong), ...]"""
+    return "; ".join(text for ok, text in needs if not ok)
+
+
+def modes(s):
+    """The most frequent value(s). Nothing is reported when no value repeats; at most three tied values are listed."""
+    c = s.dropna().value_counts()
+    if c.empty or c.iloc[0] < 2:
+        return {"values": [], "count": int(c.iloc[0]) if len(c) else 0, "tied": 0}
+    top = sorted(c.index[c == c.iloc[0]])
+    return {"values": top[:3], "count": int(c.iloc[0]), "tied": len(top)}
+
+
 MISSED = "Missed"         # shown for an empty source value; saved data keeps the real empty value
 
 

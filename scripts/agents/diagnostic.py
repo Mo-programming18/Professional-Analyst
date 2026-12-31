@@ -6,8 +6,10 @@ META = {"id": "diagnostic", "title": "Diagnostic Analysis Agent", "tier": "speci
 
 
 def applies(p, cfg):
-    ok = "diagnostic" in cfg["goals"] and bool(cfg.get("target")) and p["rows"] >= 30
-    return ok, "You want to know why" if ok else "Not among the goals, or no target / under 30 rows"
+    if "diagnostic" not in cfg["goals"]:
+        return False, "Not among the goals"
+    why = unmet([(cfg.get("target"), "No main measure was found, so there is nothing to explain"), (p["rows"] >= 30, f"Only {p['rows']} rows; at least 30 are needed")])
+    return not why, why or "You want to know why"
 
 
 def run(ctx):
@@ -199,6 +201,12 @@ def drivers(ctx):
                     {"factor": c, "share_of_variation": eff, "adjusted_p": q, "rows": N, "correlation": r},
                     "high" if eff >= .06 else "medium", "A standing difference between rows, not a reason for change over time. Association only.", "diagnostic")
     nums = [r for r in sig if r[1] == "number"]
+    if nums and ctx.cols[t]["role"] != "binary":        # a straight line through the strongest numeric factor
+        d = pd.DataFrame({"x": ctx.num(nums[0][0]), "y": y}).dropna()
+        f = stats.linregress(d.x, d.y)
+        s = d.sample(min(len(d), 600), random_state=0)
+        ctx.out["page"] = {"line": {"x": nums[0][0], "xunit": ctx.unit(nums[0][0]), "slope": f.slope, "intercept": f.intercept, "r2": f.rvalue ** 2,
+                                    "rows": len(d), "px": s.x.tolist(), "py": s.y.tolist()}}
     if ctx.depth == "deep" and nums:       # does the relation flip inside groups?
         c, r = nums[0][0], nums[0][5]
         for g in [x for x in ctx.dims if x != t][:6]:

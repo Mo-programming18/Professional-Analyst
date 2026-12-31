@@ -5,8 +5,10 @@ META = {"id": "forecaster", "title": "Forecasting Agent", "tier": "specialized",
 
 
 def applies(p, cfg):
-    ok = "predictive" in cfg["goals"] and bool(cfg.get("time") and cfg.get("target")) and p["rows"] >= 8
-    return ok, "You want a view of the future and the data have dates" if ok else "Needs the predictive goal, dates and a target"
+    if "predictive" not in cfg["goals"]:
+        return False, "Not among the goals"
+    why = unmet([(cfg.get("time"), "There is no date column"), (cfg.get("target"), "No main measure was found"), (p["rows"] >= 8, f"Only {p['rows']} rows; at least 8 are needed")])
+    return not why, why or "You want a view of the future and the data have dates"
 
 
 def naive(v, h, m):
@@ -100,6 +102,13 @@ def project(v, h, m):
             "skill": 1 - mae[best] / mae["last value"] if mae["last value"] else 0}
 
 
+def past(v, h, m, method, tests):
+    """What the chosen method said one period ahead, each time knowing only the periods before it."""
+    at = [n for n in range(len(v) - h - tests + 1, len(v))]
+    said = [METHODS[method](v[:o], 1, m) for o in at]
+    return [(o, float(p[0])) for o, p in zip(at, said) if p is not None]
+
+
 def run(ctx):
     freq = ctx.cfg.get("freq") or pick_freq(ctx.df[ctx.time])
     if not freq:
@@ -124,6 +133,7 @@ def run(ctx):
     sh, k = (pct if rate else lambda x: fmt(x, ctx.unit(t))), 100 if rate else 1
     ctx.out["data"] = {"freq": freq, "method": best, "backtest_mae": mae, "relative_error": rel, "skill_vs_last_value": skill,
                        "periods": fut, "forecast": f, "low": lo, "high": hi, "backtests": len(starts)}
+    ctx.out["page"] = {"past": [[str(s.index[o]), v[o] * k, p * k] for o, p in past(v, h, m, best, r["tests"])]}
     pt, base = (f.sum(), v[-h:].sum()) if a == "sum" else (f.mean(), v[-h:].mean())
     head = f"{t} is projected {'at ' + sh(pt) + ' in total' if a == 'sum' else 'to average ' + sh(pt)} over the next {h} {name}(s)"
     cav = "Assumes recent patterns continue."
