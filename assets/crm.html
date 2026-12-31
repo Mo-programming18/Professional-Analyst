@@ -37,9 +37,10 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--mid)}.miss{color:var(--warn
 dl{display:grid;grid-template-columns:minmax(130px,220px) 1fr;gap:6px 16px;margin:8px 0;font-size:.93rem}dt{color:var(--ink2)}dd{margin:0;overflow-wrap:anywhere}
 .build{display:grid;gap:14px}.build fieldset{border:1px solid var(--line);border-radius:9px;padding:10px 14px;margin:0;min-width:0}.build legend{color:var(--ink2);font-size:.85rem;padding:0 5px}.checks{display:flex;flex-wrap:wrap;gap:5px 16px}.checks label{display:flex;gap:6px;align-items:center;font-size:.9rem}
 .warnbar{border:1px solid var(--bad);border-radius:9px;padding:10px 14px;margin:0 0 14px;background:var(--surface)}
+.grp{font-size:1.2rem;margin:26px 0 8px;break-after:avoid}.grp:focus{outline:0}.grp+.tiles,.grp+.cards{margin-top:0!important}.jumps{display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center;margin:0 0 4px}
 #say{position:fixed;inset-block-end:18px;inset-inline-end:18px;background:var(--ink);color:var(--surface);padding:9px 14px;border-radius:8px;font-size:.9rem;opacity:0;pointer-events:none;transition:opacity .15s;z-index:20}
-@media(max-width:820px){main{display:block}#side{position:static;height:auto;padding:12px 12px 6px;border:0;border-bottom:1px solid var(--line)}#side nav{flex-wrap:nowrap;overflow-x:auto;gap:2px;margin:0}#side a{white-space:nowrap}#side hr{display:none}#view{padding:16px 14px 60px}#filters{position:static}.tiles{grid-template-columns:repeat(auto-fill,minmax(145px,1fr))}dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}}
-#side nav{display:block;margin:0}@media(max-width:820px){#side nav{display:flex}}
+@media(max-width:820px){main{display:block}#side{position:static;height:auto;padding:12px 12px 6px;border:0;border-bottom:1px solid var(--line)}#side nav{flex-wrap:nowrap;overflow-x:auto;gap:2px;margin:0}#side a{white-space:nowrap}#side hr,#side nav .sub{display:none}#view{padding:16px 14px 60px}#filters{position:static}.tiles{grid-template-columns:repeat(auto-fill,minmax(145px,1fr))}dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}}
+#side nav .sub{margin:0 10px 4px}#side nav{display:block;margin:0}@media(max-width:820px){#side nav{display:flex}}
 @media print{#side,#filters,.tools,.edit,button:not(.tile),.no-print{display:none!important}main{display:block}#view{padding:0;max-width:none}.pg+.pg{break-before:page}.cards{grid-template-columns:1fr 1fr}.w{break-inside:avoid}}
 </style>
 </head>
