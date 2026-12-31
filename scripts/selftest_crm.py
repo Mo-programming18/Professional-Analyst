@@ -365,6 +365,17 @@ def studied(files, goals=ALL, date=DAY, **options):
     return M, at, A, I, found
 
 
+def full():
+    """The small CRM with the columns and tables that only some CRMs have, so that every kind of card is drawn."""
+    more = lambda text, head, cells: "\n".join(f"{line}|{x}" for line, x in zip(text.splitlines(), [head, *cells]))
+    return {**FILES, "leads": more(LEADS, "Lead Rating|Next Contact Date|Assigned To", ["Hot|2025-06-01|Rami", "Hot|2025-06-15|Dana", "Cold||Rami", "Warm|2025-06-20|Dana", "Warm|2025-07-20|Rami", "Cold|2025-06-30|Dana"]),
+            "opportunities": more(DEALS, "Lost Reason|Assigned To", ["|Rami", "|Dana", "Price|Rami", "|Dana", "|Rami", "|Dana", "|Rami"]), "customers": more(CUSTOMERS, "Industry", ["Retail", "Retail", "Health", "Health"]),
+            "activities": more(TASKS, "Assigned To", ["Rami", "Dana", "Rami", "Dana", "Rami"]), "quotations": more(QUOTES, "Assigned To", ["Rami", "Rami", "Dana", "Dana", "Rami"]),
+            "sales orders": more(ORDERS, "Product", ["Chair", "Lamp", "Desk", "Desk", "Chair", "Desk"]), "subscriptions": SUBS.replace("2025-06-15|", "2025-06-15|2025-07-20"),
+            "support tickets": more(TICKETS + "\nH4|C3|Help|Closed|2025-04-02|2025-04-09\nH5|C2|Bug|Closed|2025-05-03|2025-05-04", "Satisfaction", ["5", "4", "", "3", "5"]),
+            "usage log": "Log ID|Feature Name|Time Spent|Used On|User Name\n1|Search|10|2025-05-02|Rami\n2|Search|5|2025-06-03|Dana\n3|Reports|20|2025-06-04|Rami\n4|Reports||2025-06-05|Dana"}
+
+
 def analysis_tests():
     M, at, A, I, found = studied(big())
     S, T = {s["id"]: s for s in A["series"]}, {t["metric"]: t for t in A["trends"]}
@@ -444,6 +455,14 @@ def ranking_tests():
     ok("Data without groups, numbers or dates give an empty catalogue, not an error", not C["dims"] and not C["values"] and not C["periods"] and not C["base"], C)
 
 
+def page_tests():
+    """Every figure the skill can calculate is named on a page, also when these test data do not have it."""
+    ui = (PA.parent.parent / "assets" / "crm_ui.js").read_text(encoding="utf-8")
+    pages = ui[ui.index("const PAGES"):ui.index("const MISSING")]
+    ok("Every KPI has a place on a page", not [k["id"] for k in kpis.KPIS if f"'{k['id']}'" not in pages], [k["id"] for k in kpis.KPIS if f"'{k['id']}'" not in pages])
+    ok("Every series has a place on a page", not [m[0] for m in analysis.METRICS if f"trend('{m[0]}'" not in pages])
+
+
 def compare_tests():
     M, at, *_ = studied(big())
     R = lambda text: {(r["id"], r["currency"]): r for r in compare.compare(M, at, text)["rows"]}
@@ -492,6 +511,12 @@ try {
   out.ranks = CASES.map(f => { const sc = C.scope(f), o = {}; for (const m of K.measures) { for (const d of m.dims) o[m.key + '|' + d] = flat(K.rank(m, d, sc).list); for (const q in K.periods[m.section] || {}) o[m.key + '@' + q] = flat(K.order(K.overTime(m, K.spans(m.section, q, f), sc).filter(x => x.value != null))); } return o; });
   out.pages = {};
   for (const p of ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'rankings', 'insights', 'records', 'compare', 'builder', 'quality', 'history']) for (const f of [{}, CASES[0]]) { await at({p, f}); const t = document.getElementById('view').innerText; out.pages[p + (f.source ? '+' : '')] = [document.body.dataset.failed, /NaN|undefined|\[object/.test(t), document.documentElement.scrollWidth <= innerWidth]; }
+  const EIGHT = ['overview', 'leads', 'opportunities', 'customers', 'activities', 'sales', 'rankings']; await at({p: 'overview', f: {}}); out.names = Object.values(P.PAGES).map(x => x[0]); out.cards = Object.fromEntries(EIGHT.map(p => [p, P.widgets(p).map(w => [w.id, w.g || '', w.t])]));
+  out.need = [...D.kpis.filter(k => k.state !== 'not_calculable').map(k => k.id), ...D.series.map(s => 't:' + s.id), ...D.forecasts.map(f => 'f:' + f.metric)]; out.parts = {}; out.about = {};
+  for (const p of EIGHT) { await at({p, f: {}}); out.parts[p] = [$$('.grp').map(h => h.textContent), $$('.jumps button').map(b => b.textContent), $$('#view .card').length]; }
+  for (const p of EIGHT.slice(1, 6)) { await at({p, f: {}}); const a = $$('#view a').find(a => /AI insights? for this page/.test(a.textContent)), n = P.about(p); if (a) { a.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true})); await wait(60); } out.about[p] = [n.length, a ? parseInt(a.textContent) : 0, a ? $$('.ins').length : 0]; }
+  await at({p: 'insights', f: {}}); out.about.all = [D.insights.length, D.insights.length, $$('.ins').length]; out.kinds = [...new Set(D.insights.map(x => x.kind))].every(k => D.insights.filter(x => x.kind === k).every(x => $$('.ins b').some(b => b.textContent === x.title)));
+  await at({p: 'sales', f: {}}); await press('.jumps button', 'Quotations'); out.jump = [document.activeElement.textContent, Math.round(document.activeElement.getBoundingClientRect().top), document.getElementById('filters').offsetHeight, innerHeight];
   out.missed = (await at({p: 'records', f: {}, d: {s: 'opportunities'}}), document.getElementById('view').innerText);
   await at({p: 'leads', f: CASES[0]}); await press('.tile', 'Total leads'); out.drill = [document.getElementById('view').innerText.match(/(\d+) records?\. Select/)?.[1], C.scope(CASES[0]).rows.leads.length, JSON.parse(decodeURIComponent(location.hash.slice(1))).f];
   $$('tr.go')[0].click(); await wait(60); out.detail = $$('dt').length; out.bad = !!window.HACKED || $$('#view img').length > 0;
@@ -514,6 +539,29 @@ try {
 } catch (e) { out.error = String(e.stack || e); }
 const d = document.createElement('pre'); d.id = 'probe'; d.textContent = 'PROBE' + btoa(unescape(encodeURIComponent(JSON.stringify(out)))) + '-END'; document.body.append(d);
 })();</script></body>"""
+# Cards of each page before the pages were divided into parts. None may disappear or move to another page.
+CARDS = {
+    "Small CRM": {"overview": "k:total_leads k:total_customers k:total_opportunities k:total_sales k:actual_revenue k:expected_revenue k:lead_conversion k:win_rate top t:revenue:JOD t:revenue:USD funnel overall",
+        "leads": "k:total_leads k:new_leads k:lead_growth k:lead_conversion k:qualification_rate k:lead_to_opportunity c:leads_by_source c:leads_by_status t:new_leads r:lead_conversion:source funnel",
+        "opportunities": "k:total_opportunities k:won k:lost k:win_rate k:expected_revenue k:average_deal c:opportunities_by_stage wonlost m:pipe:JOD m:pipe:USD r:win_rate:source sc:JOD sc:USD l:stale",
+        "customers": "k:total_customers k:new_customers k:customer_growth k:retention k:acquisition t:new_customers c:customers_by_type c:customers_by_status c:customers_by_age cact k:price_by_plan c:subscriptions_by_plan c:subscriptions_by_status l:renew k:resolution_time k:satisfaction support suptype",
+        "activities": "k:total_activities k:completed k:pending k:overdue k:follow_up_rate k:activity_time astat heat l:over l:next",
+        "sales": "k:total_sales k:actual_revenue k:average_sale k:sales_growth k:total_quotations k:accepted k:rejected k:acceptance_rate t:revenue:JOD t:revenue:USD t:sales qstat m:cust:JOD m:cust:USD l:exp",
+        "rankings": "groups values compare time gone"},
+    "Larger CRM": {"overview": "k:total_leads k:total_customers k:total_opportunities k:total_sales k:actual_revenue k:expected_revenue k:lead_conversion k:win_rate top t:revenue:JOD funnel overall",
+        "leads": "k:total_leads k:new_leads k:lead_growth k:lead_conversion k:qualification_rate k:lead_to_opportunity c:leads_by_source c:leads_by_status t:new_leads r:lead_conversion:source funnel r:lead_conversion:owner f:new_leads",
+        "opportunities": "k:total_opportunities k:won k:lost k:win_rate k:expected_revenue k:average_deal c:opportunities_by_stage wonlost m:pipe:JOD r:win_rate:source r:win_rate:owner reasons sc:JOD l:stale",
+        "customers": "k:total_customers k:new_customers k:customer_growth k:retention k:acquisition t:new_customers c:customers_by_type c:customers_by_status c:customers_by_age k:price_by_plan c:subscriptions_by_plan c:subscriptions_by_status l:renew f:new_customers",
+        "activities": "k:total_activities k:completed k:pending k:overdue k:follow_up_rate k:activity_time astat t:activities_done r:follow_up_rate:owner heat l:over l:next owners",
+        "sales": "k:total_sales k:actual_revenue k:average_sale k:sales_growth k:total_quotations k:accepted k:rejected k:acceptance_rate t:revenue:JOD t:sales qstat m:prod:JOD m:cust:JOD r:acceptance_rate:owner f:sales f:revenue:JOD l:exp",
+        "rankings": "groups values compare time"},
+    "Complete CRM": {"overview": "k:total_leads k:total_customers k:total_opportunities k:total_sales k:actual_revenue k:expected_revenue k:lead_conversion k:win_rate top t:revenue:JOD t:revenue:USD funnel overall",
+        "leads": "k:total_leads k:new_leads k:lead_growth k:lead_conversion k:qualification_rate k:lead_to_opportunity c:leads_by_source c:leads_by_status t:new_leads r:lead_conversion:source funnel rating r:lead_conversion:owner l:lf",
+        "opportunities": "k:total_opportunities k:won k:lost k:win_rate k:expected_revenue k:average_deal c:opportunities_by_stage wonlost m:pipe:JOD m:pipe:USD r:win_rate:source r:win_rate:owner reasons sc:JOD sc:USD l:stale",
+        "customers": "k:total_customers k:new_customers k:customer_growth k:retention k:acquisition t:new_customers c:customers_by_type c:customers_by_status c:customers_by_age c:customers_by_industry cact k:price_by_plan c:subscriptions_by_plan c:subscriptions_by_status l:renew k:resolution_time k:satisfaction support suptype",
+        "activities": "k:total_activities k:completed k:pending k:overdue k:follow_up_rate k:activity_time astat r:follow_up_rate:owner heat l:over l:next owners c:usage_by_feature k:time_by_feature",
+        "sales": "k:total_sales k:actual_revenue k:average_sale k:sales_growth k:total_quotations k:accepted k:rejected k:acceptance_rate t:revenue:JOD t:revenue:USD t:sales qstat m:prod:JOD m:prod:USD m:cust:JOD m:cust:USD r:acceptance_rate:owner l:exp",
+        "rankings": "groups values compare time"}}
 PERIODIC = {"new_leads", "new_customers", "lead_growth", "sales_growth", "retention", "customer_growth", "acquisition", "customers_by_status"}
 
 
@@ -592,6 +640,15 @@ def dashboard_part(name, files, cases):
         ok(f"{name}: every page is drawn, with and without filters", len(r["pages"]) > 12 and not wrong, wrong)
         ok(f"{name}: a KPI opens exactly its records and keeps the filters", int(r["drill"][0].replace(",", "")) == r["drill"][1] and r["drill"][2] == json.loads(js)[0], r["drill"])
         ok(f"{name}: a record opens its details and text from the data never runs", r["detail"] > 3 and not r["bad"], (r["detail"], r["bad"]))
+        have = {p: [x[0] for x in v] for p, v in r["cards"].items()}
+        ok(f"{name}: the main pages have their agreed names and order", r["names"][:8] == ["Overview Dashboard", "Lead Analytics", "Opportunity Analytics", "Customer Analytics", "Activities Analytics", "Sales Analytics", "Statistics & Rankings", "AI Insights"], r["names"])
+        lost = {p: sorted(set(ids.split()) - set(have[p])) for p, ids in CARDS[name].items() if set(ids.split()) - set(have[p])}
+        ok(f"{name}: no card was lost and none is there twice", not lost and all(len(v) == len(set(v)) for v in have.values()), lost)
+        shown = {i.split(":", 1)[1] if i[:2] in ("k:", "c:") else i for p, v in have.items() if p not in ("overview", "rankings") for i in v}
+        ok(f"{name}: every calculated figure, series and forecast has a card on a section page", not set(r["need"]) - shown, sorted(set(r["need"]) - shown))
+        ok(f"{name}: every card belongs to a named part and every part can be jumped to", all(all(x[1] for x in v) and r["parts"][p][0] == list(dict.fromkeys(x[1] for x in v)) and r["parts"][p][0] == r["parts"][p][1] for p, v in r["cards"].items() if p != "rankings") and len(r["parts"]["rankings"][1]) >= 4, r["parts"])
+        ok(f"{name}: a jump stops below the filters", r["jump"][0] == "Quotations" and r["jump"][2] <= r["jump"][1] < r["jump"][3], r["jump"])
+        ok(f"{name}: the insights of a page open from it, and all insights stay on their own page", all(a == b == c for a, b, c in r["about"].values()) and r["kinds"] and sum(v[0] for p, v in r["about"].items() if p != "all") == r["about"]["all"][0] > 0, r["about"])
         a = r["layout"]
         ok(f"{name}: cards can be hidden and moved, and the layout is saved", a[1] == a[0] - 1 and a[2] != a[3] and a[4] == ["Mine"], a)
         ok(f"{name}: a saved report opens again with its filters", r["report"] == ["Web report", json.loads(js)[0]], r["report"])
@@ -609,6 +666,10 @@ def dashboard_tests():
     dashboard_part("Small CRM", nasty, [{"where": {"source": ["Web"]}}, {"where": {"customer_type": ["Company"]}}, {"start": "2025-05-01", "end": "2025-06-15"}])
 
 
+def dashboard_full_tests():
+    dashboard_part("Complete CRM", full(), [{"where": {"source": ["Web"]}}, {"where": {"owner": ["Rami"]}}, {"start": "2025-05-01", "end": "2025-06-15"}])
+
+
 def dashboard_big_tests():
     dashboard_part("Larger CRM", big(), [{"where": {"source": ["Referral"]}}, {"where": {"owner": ["Rami", "Dana"], "plan": ["Gold"]}}, {"where": {"source": ["Web"]}, "start": "2025-01-01", "end": "2025-06-30"}])
 
@@ -622,7 +683,7 @@ def fair_tests():
     ok("A quotation belongs to the employee of its deal", MISSED not in v, v[:5])
 
 
-TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, ranking_tests, compare_tests, history_tests, fair_tests, dashboard_tests, dashboard_big_tests, pipeline_tests, flat_tests]
+TESTS = [missing_tests, gap_tests, detect_tests, record_tests, link_tests, kpi_tests, quality_tests, analysis_tests, ranking_tests, page_tests, compare_tests, history_tests, fair_tests, dashboard_tests, dashboard_full_tests, dashboard_big_tests, pipeline_tests, flat_tests]
 
 
 def main(only=()):
