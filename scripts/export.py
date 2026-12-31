@@ -21,7 +21,7 @@ def cmd_export(a):
     if any(f.stat().st_mtime > data.stat().st_mtime for f in run.glob("*/results/*.json")):
         sys.exit("error: the analysis is newer than the reports. Run 'report' again, then export")
     data, failed = read_json(data), []
-    pages = [out / f"{p['name']}.html" for p in data["pages"]] + [f for f in [out / "dashboard.html", *sorted(out.glob("crm*-dashboard.html"))] if f.exists()]
+    pages = [out / f"{p['name']}.html" for p in data["pages"]] + [f for f in [out / "dashboard.html", *sorted(out.glob("*-dashboard.html"))] if f.exists()]
     if "html" in want:
         print("\n".join(map(str, pages)))
     if "xlsx" in want:

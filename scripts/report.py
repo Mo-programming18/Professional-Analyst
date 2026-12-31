@@ -12,7 +12,8 @@ MULT = {"K": 1e3, "k": 1e3, "M": 1e6, "B": 1e9, "thousand": 1e3, "million": 1e6,
 
 
 def results_of(run, ds):
-    return {f.stem: read_json(f) for f in sorted((run / ds / "results").glob("*.json"))}
+    """Results without 'page', the single values kept only for drawing: the number check must not accept them as evidence."""
+    return {f.stem: {k: v for k, v in read_json(f).items() if k != "page"} for f in sorted((run / ds / "results").glob("*.json"))}
 
 
 def numbers_in(o, out):
@@ -237,7 +238,7 @@ def cmd_report(a):
     links = [{"name": n, "file": f"{n}.html"} for n in names]
     index = []
     cubes = {} if a.no_dashboard else dashboard.cubes(run, plan, names, not a.no_points)
-    for f in ["dashboard.html", "dashboard.pdf", "analysis.xlsx", *[f"{n}.pdf" for n in names], *[f"{n}-dashboard.{x}" for n in names if is_crm(n) for x in ("html", "pdf")]]:
+    for f in ["dashboard.html", "dashboard.pdf", "analysis.xlsx", *[f"{n}.pdf" for n in names], *[f"{n}-dashboard.{x}" for n in names for x in ("html", "pdf")]]:
         (out / f).unlink(missing_ok=True)     # never leave a file that shows older figures
     for ds in names:
         ins, e, w = got[ds]
@@ -250,7 +251,7 @@ def cmd_report(a):
         agents = sorted((x for x in R if x not in ("cleaner", "quality")), key=lambda x: order.index(x) if x in order else 99)
         v = verdict(run, ds, plan, R, ins, e if got[ds][0] else [], w)
         page = {"name": ds, "verdict": v, "title": "Comparison" if ds == "comparison" else ("CRM report" + ds[3:].replace("-", ": ", 1)) if is_crm(ds) else ds.replace("_", " "), "question": plan["question"], "date": time.strftime("%Y-%m-%d"),
-                "plan": plan["datasets"].get(ds, {"file": ", ".join(R["crm"]["data"]["files"])} if is_crm(ds) else {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": bool(cubes), "crm": is_crm(ds) and not a.no_dashboard and (run / ds / "analysis.json").exists(),
+                "plan": plan["datasets"].get(ds, {"file": ", ".join(R["crm"]["data"]["files"])} if is_crm(ds) else {}), "insights": ins, "unverified": w, "links": links if len(links) > 1 else [], "dash": dashboard.href(ds, len(cubes)) if ds in cubes else "dashboard.html" if len(cubes) > 1 else "", "crm": is_crm(ds) and not a.no_dashboard and (run / ds / "analysis.json").exists(),
                 "kpis": R.get("crm" if is_crm(ds) else "descriptive", {}).get("data", {}).get("kpis", []),
                 "results": [{"agent": x, "stage": R[x].get("stage", x if x == "comparison" else "descriptive"), **{k: R[x][k] for k in ("findings", "tables", "charts", "caveats")}} for x in agents],
                 "shared": R.get("comparison", {}).get("data", {}).get("shared"), "cleaning": R.get("cleaner"), "checks": R.get("quality", {}).get("data", {}).get("checks", [])}
@@ -279,7 +280,10 @@ def cmd_report(a):
         (out / "index.html").write_text(tpl.replace("__TITLE__", "Analysis overview").replace("__DATA__", blob), encoding="utf-8")
         print(out / "index.html")
     if cubes:
-        print(f"Dashboard: {dashboard.build(out, (ASSETS / 'dashboard.html').read_text(encoding='utf-8'), tpl, index, cubes, plan['question'], time.strftime('%Y-%m-%d'))}")
+        made = dashboard.build(run, out, (ASSETS / "dashboard.html").read_text(encoding="utf-8"), tpl, index, plan, cubes, time.strftime("%Y-%m-%d"), not a.no_points, a.ids)
+        print("\n".join(f"Dashboard: {f}" for f in made))
+        if a.ids:
+            print("  The rankings name records by their ID columns, because of --ids. Share it only with people who may see them.")
 
     write_json(run / "report.json", {"pages": index, "cubes": cubes})      # what 'export' turns into PDF and Excel
 

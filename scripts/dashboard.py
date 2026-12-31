@@ -1,12 +1,16 @@
-"""Builds one interactive, offline dashboard from the cleaned data of every dataset.
+"""Builds one interactive, offline dashboard page per dataset, with every result on that page.
 Totals come from sums and counts stored per group, so any filter gives exact totals and exact
 averages (never an average of averages). Histograms, box plots and scatter plots need single values:
 for those, up to MAX_POINTS shuffled rows with rounded numbers are embedded, without ID or text
 columns. Build with points=False to leave them out."""
 import json, math
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
+import dataquality
+import rankings
 from pacore import FREQ_NAME, MISSED, period_table, pick_freq, read_json, with_missed
 
 MAX_CELLS, MAX_DIMS, MAX_VALUES, MAX_MEASURES, MAX_POINTS = 15000, 4, 20, 5, 4000
@@ -139,24 +143,99 @@ def comparison(page, sets):
     return {"sets": use, "measures": ms, "dims": match("dims", s.get("dims", []))[:4], "findings": [f["statement"] for f in r["findings"]][:8], "caveats": r["caveats"]}
 
 
-STATS = ("Descriptive statistics", "Statistical tests", "Correlations")
+LIVE = {"descriptive": ("Numeric summary",), "explorer": ("Columns",), "prescriptive": ("Candidate actions",)}      # shown by the page in its own way
 
 
-def build(out, tpl, report_tpl, pages, data, question, date):
-    sets = []
-    for p in pages:
-        if p["name"] in data:
-            i = p["insights"] or {}
-            found = sorted((f for r in p["results"] for f in r["findings"] if f["strength"] == "high"), key=lambda f: f["stage"] not in ("diagnostic", "predictive"))
-            sets.append({"name": p["name"], "title": p["title"], "file": p["plan"].get("file"), "verdict": p["verdict"], "headline": i.get("headline", ""),
-                         "insights": [x["title"] for x in i.get("insights") or []][:4],
-                         "actions": [x["action"] for x in i.get("recommendations") or []][:3],
-                         "auto": [] if i else [f["statement"] for f in found[:5]],
-                         "stats": [t for r in p["results"] if r["agent"] == "inference" for t in r["tables"] if t["title"] in STATS], **data[p["name"]]})
-    css, js = shared(report_tpl)
-    cmp = next((comparison(p, sets) for p in pages if p["name"] == "comparison"), None)
-    blob = json.dumps({"sets": sets, "cmp": cmp if cmp and len(cmp["sets"]) > 1 else None, "question": question, "date": date}, ensure_ascii=False, separators=(",", ":"))
-    blob = blob.replace("</", "<\\/").replace("<!--", "<\\u0021--")
-    f = out / "dashboard.html"
-    f.write_text(tpl.replace("/*CSS*/", css).replace("/*JS*/", js).replace("__DATA__", blob), encoding="utf-8")
+def reason(cfg, raw, agent, ready, otherwise):
+    """Whether a block can be shown, and if not, which of three reasons applies."""
+    no = lambda kind, why: {"ok": False, "kind": kind, "why": why.rstrip(".") + "."}
+    r = raw.get(agent)
+    if r is None:
+        why = next((x["why"] for x in cfg.get("skipped", []) if x["id"] == agent), None)
+        if why is None:
+            return no("impossible", "This analysis has not been run")
+        return no("not_requested" if why in ("Not among the goals", "Switched off by you") else "impossible", why)
+    if r.get("status") == "failed":
+        return no("failed", (r["error"].strip().splitlines() or ["unknown error"])[-1])
+    if ready(r):
+        return {"ok": True}
+    return no("impossible", otherwise or (r["caveats"][-1] if r["caveats"] else "The data gave no result"))
+
+
+def dataset(run, page, plan, cube, points, ids):
+    """Everything one page shows. The page only draws and filters; it calculates no statistic of its own beyond sums and averages."""
+    ds, cfg = page["name"], plan["datasets"][page["name"]]
+    prof = read_json(run / ds / "profile.json")
+    raw = {f.stem: read_json(f) for f in (run / ds / "results").glob("*.json")}
+    data = lambda a: raw.get(a, {}).get("data") or {}
+    extra = lambda a: raw.get(a, {}).get("page") or {}
+    df = pd.read_pickle(run / ds / "clean.pkl")
+    target, time = cfg.get("target"), cfg.get("time")
+    numbers = len([m for m in prof["measures"] if m not in cfg.get("exclude", [])])
+    line, test = dict(extra("diagnostic").get("line") or {}), dict(extra("modeler").get("test") or {})
+    if not points:
+        [line.pop(k, None) for k in ("px", "py")], [test.pop(k, None) for k in ("actual", "predicted")]
+    mech = list(data("diagnostic").get("mechanical", {}))
+    is_rate = bool(target) and prof["columns"][target]["role"] == "binary"
+    state = {
+        "trend": reason(cfg, raw, "timeseries", lambda r: r["charts"], None),
+        "why": reason(cfg, raw, "diagnostic", lambda r: r["findings"], "No change over time or factor could be tested with these columns"),
+        "change": reason(cfg, raw, "diagnostic", lambda r: any("before" in f["evidence"] for f in r["findings"]),
+                         "There is no date column, so no change over time can be explained" if not time else "Too few complete periods, or too few rows in them, to compare two spans of time"),
+        "corr": reason(cfg, raw, "explorer", lambda r: any(c["type"] == "heatmap" for c in r["charts"]),
+                       f"A correlation map needs at least 3 numeric columns and 20 rows; this dataset has {numbers} and {len(df)}"),
+        "line": reason(cfg, raw, "diagnostic", lambda r: line, "The main measure is a yes/no value, so a straight line does not suit it" if is_rate else
+                       f"No numeric column passed the test for a link with {target}" + ("; " + ", ".join(mech) + " were not tested, because they are part of its formula" if mech else "")),
+        "forecast": reason(cfg, raw, "forecaster", lambda r: r["data"].get("forecast"), None),
+        "model": reason(cfg, raw, "modeler", lambda r: test, None),
+        "features": reason(cfg, raw, "modeler", lambda r: r["data"].get("importance"), "The model was not useful, so the weight it gives to each column means nothing" if test else None),
+        "actions": reason(cfg, raw, "prescriptive", lambda r: r["data"].get("actions"), "No finding was strong enough to base an action on"),
+        "options": reason(cfg, raw, "prescriptive", lambda r: r["data"].get("options"), data("prescriptive").get("no_options"))}
+    named = [m for m in cube["measures"] if not m["rate"]]
+    tag = [c for c in prof["ids"] if c in df and c not in cfg.get("exclude", [])] if ids else []
+    ranks = {"dims": [d["name"] for d in cube["dims"]], "ids": tag, "of": len(df),
+             "records": rankings.records(df, rankings.positions(run / ds / "source_rows.pkl", len(df)), named, [d["col"] for d in cube["dims"]], tag) if points else [],
+             "why": None if points and named else "Single records were left out of this file on request (--no-points)." if named else "There is no numeric column to rank records by."}
+    return {"name": ds, "title": page["title"], "file": page["plan"].get("file"), "verdict": page["verdict"], "report": f"{ds}.html", "goals": cfg["goals"], "target": target,
+            "insights": page["insights"], "numeric": data("descriptive").get("numeric", []), "frequencies": data("descriptive").get("frequencies", []),
+            "results": [{**r, "tables": [t for t in r["tables"] if t["title"] not in LIVE.get(r["agent"], ()) and not (r["agent"] == "descriptive" and " by " in t["title"])],
+                         "charts": [] if r["agent"] == "descriptive" and cube["dims"] else r["charts"]} for r in page["results"]],
+            "state": state, "line": line, "test": test, "model": {k: v for k, v in data("modeler").items() if k != "validation_loss"},
+            "forecast": {k: v for k, v in data("forecaster").items()}, "past": extra("forecaster").get("past", []), "actions": data("prescriptive").get("actions", []),
+            "options": data("prescriptive").get("options", []), "total": data("prescriptive").get("total"), "ranks": ranks,
+            "quality": dataquality.summary(prof, cfg, page["cleaning"] or {}, page["checks"]), **cube}
+
+
+def href(ds, count):
+    return "dashboard.html" if count == 1 else f"{ds}-dashboard.html"
+
+
+def write(f, tpl, css, js, title, payload):
+    blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/").replace("<!--", "<\\u0021--")
+    title = title.replace("&", "&amp;").replace("<", "&lt;")
+    page = Path(__file__).parent.parent.joinpath("assets", "dashboard.js").read_text(encoding="utf-8")
+    f.write_text(tpl.replace("__TITLE__", title).replace("/*CSS*/", css).replace("/*JS*/", js).replace("/*PAGE*/", page).replace("__DATA__", blob), encoding="utf-8")
     return f
+
+
+def build(run, out, tpl, report_tpl, pages, plan, data, date, points=True, ids=False):
+    """One page per dataset. With several datasets, dashboard.html links them and holds the comparison."""
+    css, js = shared(report_tpl)
+    pages_in = [p for p in pages if p["name"] in data]
+    nav, sets, made = [{"name": p["name"], "title": p["title"], "href": href(p["name"], len(data))} for p in pages_in], {}, []
+    common = {"question": plan["question"], "date": date, "nav": nav if len(nav) > 1 else []}
+    for p in pages_in:
+        try:
+            sets[p["name"]] = dataset(run, p, plan, data[p["name"]], points, ids)
+            made.append(write(out / href(p["name"], len(data)), tpl, css, js, p["title"] + " dashboard", {**common, "set": sets[p["name"]]}))
+        except Exception as e:                       # a dashboard problem must never cost the user the report
+            print(f"{p['name']}: its dashboard could not be built ({type(e).__name__}: {e})")
+    if len(data) > 1:
+        cmp = next((p for p in pages if p["name"] == "comparison"), None)
+        used = [{k: s[k] for k in ("name", "title", "measures", "dims", "cells", "time", "rows", "points") if k in s} for n, s in sets.items()
+                if cmp and n in (cmp.get("shared") or {}).get("datasets", [])]
+        both = comparison(cmp, used) if len(used) > 1 else None
+        hub = [{"title": p["title"], "href": href(p["name"], len(data)), "verdict": p["verdict"], "headline": (p["insights"] or {}).get("headline", ""), "kpis": p["kpis"][:4]} for p in pages_in if p["name"] in sets]
+        made.insert(0, write(out / "dashboard.html", tpl, css, js, "Dashboards", {**common, "hub": hub, "sets": used if both else [], "cmp": both and {
+            **both, "findings": [f for r in cmp["results"] for f in r["findings"]], "insights": cmp["insights"]}}))
+    return made

@@ -158,7 +158,7 @@ def cmd_plan(a):
         die(f"{run} has no profiled datasets; run 'profile' first")
     names = read_json(run / "datasets.json")["datasets"]
     old = read_json(run / "plan.json") if (run / "plan.json").exists() and not a.reset else {}
-    st = old.get("settings") or {"goals": ["descriptive", "diagnostic", "prescriptive"], "depth": "standard", "question": "", "set": {}, "add": {}, "drop": {}, "skip": []}
+    st = old.get("settings") or {"goals": ["descriptive", "diagnostic", "predictive", "prescriptive"], "depth": "standard", "question": "", "set": {}, "add": {}, "drop": {}, "skip": []}
     if a.goals:
         st["goals"] = [g.strip().lower() for g in a.goals.split(",") if g.strip()]
         bad = [g for g in st["goals"] if g not in GOALS]
@@ -583,7 +583,8 @@ def main():
     p = sub.add_parser("check", help="verify written insights against the evidence"); p.add_argument("run")
     p = sub.add_parser("report", help="build the reports and the dashboard"); p.add_argument("run"); p.add_argument("--draft", action="store_true"); p.add_argument("--no-dashboard", action="store_true")
     p.add_argument("--contacts", action="store_true", help="include emails, phones, addresses and notes in the CRM dashboard")
-    p.add_argument("--no-points", action="store_true", help="leave single values out of the dashboard (no histogram, box or scatter plots)")
+    p.add_argument("--no-points", action="store_true", help="leave single values out of the dashboard (no histogram, box or scatter plots, and no record ranking)")
+    p.add_argument("--ids", action="store_true", help="show ID columns in the record rankings of the dashboard")
     p = sub.add_parser("export", help="save the finished reports and dashboard as PDF and Excel"); p.add_argument("run"); p.add_argument("--formats", default="pdf,xlsx")
     p = sub.add_parser("agents", help="list agents"); p.add_argument("run", nargs="?")
     a = ap.parse_args()
